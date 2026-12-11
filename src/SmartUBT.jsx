@@ -5945,6 +5945,14 @@ function SmartUBTInner(){
       else if(result.mode==="errors"||result.mode==="practice")startMistakeTest(false);
       else startTest(test.sid);
     };
+    const hasNextLessonSection=!!result.lessonId&&(result.mode==="fix"||result.mode==="hw")&&result.score>=80;
+    const nextLessonTab=result.mode==="fix"?(String(result.lessonId).endsWith("_review")?"error":"konspekt"):"error";
+    const nextLessonSectionLabel=nextLessonTab==="konspekt"?"Конспектке өту":"Қатемен жұмысқа өту";
+    const goToNextLessonSection=()=>{
+      const topic=(content.topics?.[result.sid]||[]).find(t=>(t.lessons||[]).some(l=>l.id===result.lessonId));
+      if(!topic)return showToast("Келесі бөлім табылмады","err");
+      setSubjectId(result.sid);setTopicId(topic.id);setLessonId(result.lessonId);setLessonTab(nextLessonTab);setGameMode(null);setPage("lesson");
+    };
     const ERR_TYPES=["Формула білмеу","Есептеуден қателесу","Мәнмәтінді дұрыс оқымау"];
     const optList=(q,arr)=>(Array.isArray(arr)?arr:[]).map(i=>q.opts?.[i]).filter(Boolean).join("; ")||"Жауап берілмеді";
     return(
@@ -6043,6 +6051,14 @@ function SmartUBTInner(){
             )}
           </div>;
         })}
+        {hasNextLessonSection&&(
+          <div style={{...C.card,padding:20,marginTop:20,border:"2px solid #86EFAC",background:"linear-gradient(135deg,#F0FFF4,#ECFDF5)",textAlign:"center"}}>
+            <div style={{fontWeight:800,fontSize:15,color:"#166534",marginBottom:10}}>✅ Тесттен {result.score}% жинадыңыз. Келесі бөлім дайын!</div>
+            <button style={{...C.btn,...C.pri,width:"100%",maxWidth:420,padding:"14px 20px",fontSize:15,fontWeight:800}} onClick={goToNextLessonSection}>
+              Келесі бөлімге өту: {nextLessonSectionLabel} →
+            </button>
+          </div>
+        )}
       </div>
     );
   };
