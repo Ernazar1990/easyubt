@@ -2199,6 +2199,31 @@ const parseUploadedChapterDoc=(rawText)=>{
   return {theory,questions,videoUrl:urlM?urlM[0]:"",pdfUrl:pdfM?pdfM[0]:""};
 };
 
+// Keep the readable lesson portion of a converted DOCX; question sections are parsed separately from raw text.
+const extractLessonHtml=(html)=>{
+  if(typeof DOMParser==="undefined")return "";
+  const doc=new DOMParser().parseFromString(String(html||""),"text/html");
+  const stop=/^(?:#{1,3}\s*)?(?:ҰБТ\s+ТАРАУ\s+ТЕСТІ|ТАРАУ\s+ҚОРЫТЫНДЫСЫ|ЖАУАП\s+КІЛТІ|БӨЛІМ\s*1\b)/i;
+  const kept=[];
+  for(const node of Array.from(doc.body.childNodes)){
+    const content=(node.textContent||"").trim();
+    if(node.nodeType===1&&stop.test(content))break;
+    if(content)kept.push(node.outerHTML||node.textContent);
+  }
+  return kept.join("\n");
+};
+
+const getGoogleDocsEmbedUrl=(value)=>{
+  const raw=String(value||"").trim();
+  const src=raw.match(/<iframe[^>]+src=["']([^"']+)["']/i)?.[1]||raw;
+  try{
+    const url=new URL(src);
+    if(url.hostname!=="docs.google.com"||!/^\/document\/(?:u\/\d+\/)?d\/(?:e\/)?[^/]+\/pub(?:html)?\/?$/.test(url.pathname))return "";
+    url.searchParams.set("embedded","true");
+    return url.toString();
+  }catch{return "";}
+};
+
 // ── ОЙЫН 1: Флэш-карттар (сұрақ/жауап аударылатын карточкалар) ──
 function FlashcardsGame({questions,onDone,C}){
   const [i,setI]=useState(0);
@@ -2352,7 +2377,7 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
   const inp={...GC.input,fontSize:13,marginBottom:0};
   const isNew=!!modal.isNew;
   const [form,setForm]=useState(()=>{
-    if(isNew)return{title:"",duration:"15 мин",videoUrl:"",pdfUrl:"",description:"",isFree:false,
+    if(isNew)return{title:"",duration:"15 мин",videoUrl:"",pdfUrl:"",googleDocUrl:"",description:"",isFree:false,
       bekituQs:content.lessonTests?.[""||""]||[],
       hwQs:content.hwTests?.[""||""]||[],
       errorVideoUrl:"",errorPdfUrl:""};
@@ -2367,6 +2392,7 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
   const [newBekitu,setNewBekitu]=useState({q:"",opts:["","","",""],ans:0,exp:""});
   const [newHw,setNewHw]=useState({q:"",opts:["","","",""],ans:0,exp:""});
   const [qTab,setQTab]=useState("bekitu");
+  const [editingQ,setEditingQ]=useState(null);
   const [parsing,setParsing]=useState(false);
 
   const addQ=(type)=>{
@@ -2380,6 +2406,22 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
   const delQ=(type,id)=>{
     if(type==="bekitu")setForm(p=>({...p,bekituQs:p.bekituQs.filter(q=>q.id!==id)}));
     else setForm(p=>({...p,hwQs:p.hwQs.filter(q=>q.id!==id)}));
+    if(editingQ?.id===id)setEditingQ(null);
+  };
+  const saveEditedQ=()=>{
+    const {type,draft}=editingQ||{};
+    if(!draft)return;
+    if(!draft.q?.trim())return showToast("Сұрақ мәтінін енгізіңіз","err");
+    if(draft.type==="match"){
+      if(!(draft.pairs||[]).length||draft.pairs.some(p=>!p.left?.trim()||!p.right?.trim()))return showToast("Барлық сәйкестендіру жұптарын толтырыңыз","err");
+      if(!(draft.rights||[]).length)return showToast("Жауаптар тізімін толтырыңыз","err");
+    }else{
+      if(!(draft.opts||[]).length||draft.opts.some(o=>!String(o).trim()))return showToast("Барлық жауап нұсқаларын толтырыңыз","err");
+      if(draft.multi&&!(draft.ans_all||[]).length)return showToast("Кемінде бір дұрыс жауапты белгілеңіз","err");
+    }
+    const field=type==="bekitu"?"bekituQs":"hwQs";
+    setForm(p=>({...p,[field]:(p[field]||[]).map(q=>q.id===draft.id?{...draft,q:draft.q.trim()}:q)}));
+    setEditingQ(null);showToast("Сұрақ жаңартылды ✅");
   };
   const QForm=({type})=>{
     const src=type==="bekitu"?newBekitu:newHw;
@@ -2390,21 +2432,41 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
         {qs.length>0&&(
           <div style={{marginBottom:12}}>
             {qs.map((q,i)=>(
-              <div key={q.id} style={{background:"#F8FAFF",borderRadius:8,padding:"8px 12px",marginBottom:6,display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
-                <div style={{flex:1}}>
-                  <div style={{fontWeight:700,fontSize:12}}>{i+1}. {q.q}
-                    {q.type==="match"&&<span style={{marginLeft:6,fontSize:10,background:"#EDE9FE",color:"#7C3AED",borderRadius:6,padding:"1px 6px"}}>сәйкестендіру</span>}
-                    {q.multi&&<span style={{marginLeft:6,fontSize:10,background:"#DBEAFE",color:"#1D4ED8",borderRadius:6,padding:"1px 6px"}}>бірнеше жауап</span>}
+              <div key={q.id} style={{background:"#F8FAFF",borderRadius:8,padding:"10px 12px",marginBottom:7,border:"1px solid #E5E7EB"}}>
+                {editingQ?.id===q.id&&editingQ.type===type?(()=>{
+                  const d=editingQ.draft;const patchDraft=patch=>setEditingQ(p=>({...p,draft:{...p.draft,...patch}}));
+                  const smallInput={...inp,padding:"7px 9px",fontSize:12,marginBottom:6};
+                  return <div>
+                    <div style={{fontSize:11,fontWeight:800,color:"#4F46E5",marginBottom:6}}>✏️ Сұрақты өңдеу</div>
+                    <textarea value={d.q||""} onChange={e=>patchDraft({q:e.target.value})} style={{...smallInput,height:64,resize:"vertical",width:"100%"}} placeholder="Сұрақ мәтіні"/>
+                    {d.type==="match"?<>
+                      {(d.pairs||[]).map((pair,pi)=><div key={pi} style={{display:"grid",gridTemplateColumns:"1fr 1fr auto",gap:5,alignItems:"center"}}>
+                        <input value={pair.left||""} onChange={e=>{const pairs=[...d.pairs];pairs[pi]={...pairs[pi],left:e.target.value};patchDraft({pairs});}} style={smallInput} placeholder={`Жұп ${pi+1}: сол жақ`}/>
+                        <input value={pair.right||""} onChange={e=>{const pairs=[...d.pairs];pairs[pi]={...pairs[pi],right:e.target.value};patchDraft({pairs});}} style={smallInput} placeholder="Дұрыс сәйкестік"/>
+                        <button onClick={()=>patchDraft({pairs:d.pairs.filter((_,j)=>j!==pi)})} style={{...GC.btn,background:"#FEF2F2",color:"#EF4444",padding:"3px 7px",marginBottom:6}}>✕</button>
+                      </div>)}
+                      <button onClick={()=>patchDraft({pairs:[...(d.pairs||[]),{left:"",right:""}]})} style={{...GC.btn,...GC.sec,padding:"5px 8px",fontSize:11,marginBottom:8}}>+ Жұп қосу</button>
+                      <textarea value={(d.rights||[]).join("\n")} onChange={e=>patchDraft({rights:e.target.value.split("\n")})} style={{...smallInput,height:65,resize:"vertical",width:"100%"}} placeholder="Таңдау жауаптары: әр жолға бір нұсқа"/>
+                    </>:<>
+                      {(d.opts||[]).map((opt,oi)=><div key={oi} style={{display:"flex",gap:6,alignItems:"center"}}>
+                        <input type={d.multi?"checkbox":"radio"} name={`edit-correct-${q.id}`} checked={d.multi?(d.ans_all||[]).includes(oi):d.ans===oi} onChange={()=>patchDraft(d.multi?{ans_all:(d.ans_all||[]).includes(oi)?d.ans_all.filter(x=>x!==oi):[...(d.ans_all||[]),oi]}:{ans:oi})} style={{accentColor:"#4F46E5",marginBottom:6}} aria-label={`Дұрыс жауап ${oi+1}`}/>
+                        <input value={opt} onChange={e=>{const opts=[...d.opts];opts[oi]=e.target.value;patchDraft({opts});}} style={{...smallInput,flex:1}} placeholder={`Жауап ${oi+1}`}/>
+                      </div>)}
+                    </>}
+                    <input value={d.exp||""} onChange={e=>patchDraft({exp:e.target.value})} style={smallInput} placeholder="Түсіндірме (міндетті емес)"/>
+                    <div style={{display:"flex",gap:6}}><button onClick={()=>setEditingQ(null)} style={{...GC.btn,...GC.sec,flex:1,padding:6,fontSize:11}}>Бас тарту</button><button onClick={saveEditedQ} style={{...GC.btn,...GC.pri,flex:1,padding:6,fontSize:11}}>Өзгерісті сақтау</button></div>
+                  </div>;
+                })():<div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
+                  <div style={{flex:1}}>
+                    <div style={{fontWeight:700,fontSize:12}}>{i+1}. {q.q}
+                      {q.type==="match"&&<span style={{marginLeft:6,fontSize:10,background:"#EDE9FE",color:"#7C3AED",borderRadius:6,padding:"1px 6px"}}>сәйкестендіру</span>}
+                      {q.multi&&<span style={{marginLeft:6,fontSize:10,background:"#DBEAFE",color:"#1D4ED8",borderRadius:6,padding:"1px 6px"}}>бірнеше жауап</span>}
+                    </div>
+                    {q.type==="match"?<div style={{fontSize:11,color:"#22C55E"}}>✓ {(q.pairs||[]).length} жұп сәйкестендіру</div>:q.multi?<div style={{fontSize:11,color:"#22C55E"}}>✓ {(q.ans_all||[]).map(i2=>q.opts?.[i2]).filter(Boolean).join(", ")}</div>:<div style={{fontSize:11,color:"#22C55E"}}>✓ {q.opts?.[q.ans]}</div>}
+                    {q.exp&&<div style={{fontSize:11,color:"#6B7280",marginTop:3}}>💡 {q.exp}</div>}
                   </div>
-                  {q.type==="match"?
-                    <div style={{fontSize:11,color:"#22C55E"}}>✓ {(q.pairs||[]).length} жұп сәйкестендіру</div>
-                  :q.multi?
-                    <div style={{fontSize:11,color:"#22C55E"}}>✓ {(q.ans_all||[]).map(i2=>q.opts?.[i2]).filter(Boolean).join(", ")}</div>
-                  :
-                    <div style={{fontSize:11,color:"#22C55E"}}>✓ {q.opts?.[q.ans]}</div>
-                  }
-                </div>
-                <button onClick={()=>delQ(type,q.id)} style={{...GC.btn,background:"#FEF2F2",color:"#EF4444",padding:"2px 7px",fontSize:11,flexShrink:0}}>✕</button>
+                  <div style={{display:"flex",gap:5,flexShrink:0}}><button onClick={()=>setEditingQ({type,draft:{...q,opts:[...(q.opts||[])],ans_all:[...(q.ans_all||[])],pairs:(q.pairs||[]).map(p=>({...p})),rights:[...(q.rights||[])]}})} style={{...GC.btn,background:"#EEF2FF",color:"#4F46E5",padding:"2px 7px",fontSize:11}}>✏️ Өңдеу</button><button onClick={()=>delQ(type,q.id)} style={{...GC.btn,background:"#FEF2F2",color:"#EF4444",padding:"2px 7px",fontSize:11}}>✕</button></div>
+                </div>}
               </div>
             ))}
           </div>
@@ -2460,17 +2522,22 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
               setParsing(true);
               try{
                 let text="";
+                let formattedTheory="";
                 if(file.name.toLowerCase().endsWith(".docx")){
                   const buf=await file.arrayBuffer();
-                  const res=await mammoth.extractRawText({arrayBuffer:buf});
-                  text=res.value||"";
+                  const [raw,formatted]=await Promise.all([
+                    mammoth.extractRawText({arrayBuffer:buf}),
+                    mammoth.convertToHtml({arrayBuffer:buf})
+                  ]);
+                  text=raw.value||"";
+                  formattedTheory=extractLessonHtml(formatted.value||"");
                 }else{
                   text=await file.text();
                 }
                 const parsed=parseUploadedChapterDoc(text);
                 setForm(p=>({
                   ...p,
-                  description:parsed.theory||p.description,
+                  description:formattedTheory||parsed.theory||p.description,
                   videoUrl:parsed.videoUrl||p.videoUrl,
                   pdfUrl:parsed.pdfUrl||p.pdfUrl,
                   bekituQs:[...(p.bekituQs||[]),...parsed.questions],
@@ -2485,7 +2552,7 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
             }}
             style={{fontSize:12,width:"100%"}}/>
           {parsing&&<div style={{fontSize:12,color:"#4F46E5",marginTop:6}}>⏳ Талдау жүріп жатыр...</div>}
-          <div style={{fontSize:11,color:"#9CA3AF",marginTop:6}}>Файл құрылымы: § бөлімдер = теория, «БӨЛІМ 1-4» + «ЖАУАП КІЛТІ» = тесттер. Нәтиже төменде тексеріп, ✅ Сақтау басыңыз.</div>
+          <div style={{fontSize:11,color:"#9CA3AF",marginTop:6}}>DOCX-тағы мәтін, тақырыптар, тізімдер, кестелер және үстіңгі/төменгі индекстер HTML түрінде алынады. Күрделі Word формулаларын төмендегі алдын ала қарауда тексеріңіз; қажет болса PDF нұсқасын да тіркеңіз. «БӨЛІМ 1-4» және «ЖАУАП КІЛТІ» тапсырмалары бөлек талданады.</div>
         </div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(140px,44%),1fr))",gap:12,marginBottom:14}}>
           <div>
@@ -2498,11 +2565,18 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
             <input value={form.pdfUrl||""} onChange={e=>setForm(p=>({...p,pdfUrl:e.target.value}))}
               style={inp} placeholder="https://example.com/slide.pdf"/>
           </div>
+          <div>
+            <label style={{fontSize:11,fontWeight:700,color:"#9CA3AF",display:"block",marginBottom:5,letterSpacing:1}}>GOOGLE DOCS — ЖАРИЯЛАНҒАН КОНСПЕКТ</label>
+            <input value={form.googleDocUrl||""} onChange={e=>setForm(p=>({...p,googleDocUrl:e.target.value}))}
+              style={inp} placeholder="https://docs.google.com/document/d/e/.../pub?embedded=true"/>
+          </div>
         </div>
+        <div style={{fontSize:11,color:"#6B7280",marginTop:-6,marginBottom:14}}>Google Docs-та Файл → Бөлісу → Вебте жариялау → Embed арқылы алынған сілтемені қойыңыз. «Өзгерістерді автоматты түрде қайта жариялау» қосулы болуы керек. Жарияланған құжатты сілтемесі бар кез келген адам көре алады.</div>
         <div style={{marginBottom:14}}>
           <label style={{fontSize:11,fontWeight:700,color:"#9CA3AF",display:"block",marginBottom:5,letterSpacing:1}}>САБАҚ МӘТІНІ</label>
           <textarea value={form.description||""} onChange={e=>setForm(p=>({...p,description:e.target.value}))}
             style={{...inp,height:80,resize:"vertical",width:"100%"}} placeholder="Сабақ мазмұны..."/>
+          {!!form.description&&<div style={{marginTop:10,padding:12,border:"1px solid #E5E7EB",borderRadius:10,background:"#fff",maxHeight:260,overflow:"auto"}}><div style={{fontSize:10,fontWeight:800,color:"#6B7280",marginBottom:8}}>ОҚУШЫҒА КӨРІНЕТІН АЛДЫН АЛА ҚАРАУ</div><LessonRichText text={form.description}/></div>}
         </div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(140px,44%),1fr))",gap:12,marginBottom:14}}>
           <div>
@@ -2538,8 +2612,8 @@ function LessonModal({modal,setModal,selSub,content,setContent,showToast}){
             setContent(p=>{
               const lid=isNew?"l"+Date.now():form.id;
               const newTopics=(p.topics?.[selSub.id]||[]).map(t=>t.id!==modal.topicId?t:{...t,
-                lessons:isNew?[...t.lessons,{id:lid,title:form.title,duration:form.duration||"15 мін",videoUrl:form.videoUrl||"",pdfUrl:form.pdfUrl||"",description:form.description||"",isFree:form.isFree}]:
-                  t.lessons.map(l=>l.id===form.id?{...l,title:form.title,duration:form.duration,videoUrl:form.videoUrl,pdfUrl:form.pdfUrl,description:form.description,isFree:form.isFree}:l)
+                lessons:isNew?[...t.lessons,{id:lid,title:form.title,duration:form.duration||"15 мін",videoUrl:form.videoUrl||"",pdfUrl:form.pdfUrl||"",googleDocUrl:form.googleDocUrl||"",description:form.description||"",isFree:form.isFree}]:
+                  t.lessons.map(l=>l.id===form.id?{...l,title:form.title,duration:form.duration,videoUrl:form.videoUrl,pdfUrl:form.pdfUrl,googleDocUrl:form.googleDocUrl||"",description:form.description,isFree:form.isFree}:l)
               });
               const finalId=isNew?newTopics.find(t=>t.id===modal.topicId)?.lessons.slice(-1)[0]?.id||lid:form.id;
               return{...p,
@@ -3539,6 +3613,34 @@ const seededShuffle=(arr,seed)=>{
 // ── Жеңіл Markdown рендерер (сабақ теориясы үшін: #### / ### тақырыпша, **қалың**, - тізім, 1. нөмірленген тізім) ──
 function LessonRichText({text}){
   if(!text)return null;
+  const looksLikeHtml=/<(?:p|h[1-6]|ul|ol|table|strong|em|sub|sup|br|img|math)\b/i.test(String(text));
+  if(looksLikeHtml&&typeof DOMParser!=="undefined"){
+    const doc=new DOMParser().parseFromString(String(text),"text/html");
+    const allowed=new Set(["p","h1","h2","h3","h4","h5","h6","strong","b","em","i","u","s","del","sub","sup","br","ul","ol","li","blockquote","code","pre","table","thead","tbody","tfoot","tr","th","td","a","img","math","mrow","mi","mn","mo","mtext","mfrac","msqrt","mroot","msub","msup","msubsup","mover","munder","munderover"]);
+    const renderNode=(node,key)=>{
+      if(node.nodeType===3)return node.nodeValue;
+      if(node.nodeType!==1)return null;
+      const tag=node.tagName.toLowerCase();
+      if(["script","style","iframe","object","embed","form","input","button","svg"].includes(tag))return null;
+      const children=Array.from(node.childNodes).map((child,index)=>renderNode(child,`${key}-${index}`));
+      if(!allowed.has(tag))return children;
+      const props={key};
+      if(tag==="a"){
+        const href=node.getAttribute("href")||"";
+        if(/^https?:\/\//i.test(href)){props.href=href;props.target="_blank";props.rel="noopener noreferrer";}
+      }
+      if(tag==="img"){
+        const src=node.getAttribute("src")||"";
+        if(!/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(src))return null;
+        props.src=src;props.alt=node.getAttribute("alt")||"Сабақтағы сурет";props.style={maxWidth:"100%",height:"auto"};
+      }
+      if(tag==="table")props.style={borderCollapse:"collapse",width:"100%",display:"block",overflowX:"auto",margin:"12px 0"};
+      if(tag==="th"||tag==="td")props.style={border:"1px solid #D1D5DB",padding:"7px 9px",verticalAlign:"top"};
+      if(tag==="math")props.xmlns="http://www.w3.org/1998/Math/MathML";
+      return React.createElement(tag,props,...children);
+    };
+    return <div style={{color:"#374151",fontSize:14,lineHeight:1.8,overflowWrap:"anywhere"}}>{Array.from(doc.body.childNodes).map((node,index)=>renderNode(node,`html-${index}`))}</div>;
+  }
   const toSub=value=>String(value).replace(/[0-9a-z+\-()]/g,ch=>({"0":"₀","1":"₁","2":"₂","3":"₃","4":"₄","5":"₅","6":"₆","7":"₇","8":"₈","9":"₉",a:"ₐ",e:"ₑ",h:"ₕ",i:"ᵢ",j:"ⱼ",k:"ₖ",l:"ₗ",m:"ₘ",n:"ₙ",o:"ₒ",p:"ₚ",r:"ᵣ",s:"ₛ",t:"ₜ",u:"ᵤ",v:"ᵥ",x:"ₓ","+":"₊","-":"₋","(":"₍",")":"₎"}[ch]||ch));
   const toSup=value=>String(value).replace(/[0-9a-z+\-()=]/g,ch=>({"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹",a:"ᵃ",b:"ᵇ",n:"ⁿ","+":"⁺","-":"⁻","(":"⁽",")":"⁾","=":"⁼"}[ch]||ch));
   const mathText=value=>String(value)
@@ -3649,7 +3751,7 @@ const scoreQ=(q,a)=>{
 const kindOf=q=>q.type==="match"?"match":isMultiQ(q)?"multi":(q.type==="context"||q.ctx)?"context":"single";
 const FINAL_PLAN=[
   {k:"single",n:25,label:"1–25 · Бір дұрыс жауап",color:"#4F46E5"},
-  {k:"context",n:5,label:"26–30 · Мәнмәтін негізіндегі сұрақтар",color:"#0EA5E9"},
+  {k:"context",n:5,label:"26–30 · Контекстные задания",color:"#0EA5E9"},
   {k:"match",n:5,label:"31–35 · Сәйкестендіру",color:"#F59E0B"},
   {k:"multi",n:5,label:"36–40 · Бір немесе бірнеше дұрыс жауап",color:"#22C55E"},
 ];
@@ -3658,7 +3760,7 @@ const extraFor=lid=>{
   const x=FINAL_EXTRA[lid];if(!x)return [];const out=[];
   const nid=(q,pfx,i)=>lid+"_"+(q.n?"q"+q.n:pfx+(i+1));
   (x.single||[]).forEach((q,i)=>out.push({...q,id:nid(q,"s",i)}));
-  if(x.context)(x.context.qs||[]).forEach((q,i)=>out.push({...q,id:nid(q,"c",i),type:"context",ctx:x.context.text}));
+  if(x.context)(x.context.qs||[]).forEach((q,i)=>out.push({...q,id:nid(q,"c",i),type:"context",ctx:x.context.text,ctxTitle:x.context.title||"Общий контекст"}));
   (x.match||[]).forEach((q,i)=>out.push({...q,id:nid(q,"x",i),type:"match"}));
   (x.multi||[]).forEach((q,i)=>out.push({...q,id:nid(q,"m",i),type:"multi",multi:true}));
   return out;
@@ -5382,11 +5484,12 @@ function SmartUBTInner(){
           !bekituOk?lockedBox("Алдымен бекіту тестін 80%+ орындаңыз ✅"):(
           (()=>{
             const lessonPdf=content.lessonPdfs?.[lessonId]?.pdfUrl||lesson.pdfUrl;
+            const lessonGoogleDoc=getGoogleDocsEmbedUrl(lesson.googleDocUrl);
             return(
             <div>
               <div style={{...C.card,padding:20,marginBottom:14}}>
                 <div style={{fontWeight:800,fontSize:16,marginBottom:12}}>📘 Теория</div>
-                <LessonRichText text={getLessonDescription(lesson)}/>
+                {lessonGoogleDoc?<iframe src={lessonGoogleDoc} title="Google Docs сабақ конспектісі" loading="lazy" referrerPolicy="no-referrer" style={{width:"100%",height:"min(75vh,900px)",minHeight:520,borderRadius:12,border:"1px solid #E5E7EB",background:"#fff"}}/>:<LessonRichText text={getLessonDescription(lesson)}/>}
               </div>
               <div style={{...C.card,padding:20,marginBottom:14}}>
                 <div style={{fontWeight:800,fontSize:16,marginBottom:12}}>📄 Мұғалімнің конспекті</div>
@@ -5680,7 +5783,7 @@ function SmartUBTInner(){
           <div style={{background:"linear-gradient(90deg,#4F46E5,#7C3AED)",height:8,borderRadius:99,width:`${(curr/qs.length)*100}%`,transition:"width 0.4s"}}/>
         </div>
         <div style={{...C.card,marginBottom:12,padding:20}}>
-          {q.ctx&&<div style={{background:"#F0F9FF",border:"1px solid #BAE6FD",borderRadius:12,padding:"12px 14px",marginBottom:12,fontSize:14,lineHeight:1.7,color:"#0C4A6E"}}><div style={{fontWeight:800,fontSize:12,marginBottom:4,color:"#0284C7"}}>📖 Мәтінді оқып, сұраққа жауап беріңіз</div>{q.ctx}</div>}
+          {q.ctx&&<section aria-label="Контекст к заданию" style={{...C.card,marginBottom:12,padding:"18px 20px",background:darkMode?"#101D2E":"#F0F9FF",border:`1px solid ${darkMode?"#1E3A5F":"#BAE6FD"}`,borderLeft:`5px solid ${darkMode?"#38BDF8":"#0284C7"}`}}><div style={{display:"flex",alignItems:"flex-start",gap:12,marginBottom:10}}><span aria-hidden="true" style={{fontSize:22,lineHeight:1}}>📖</span><div><div style={{fontWeight:900,fontSize:15,color:darkMode?"#BAE6FD":"#075985"}}>{q.ctxTitle||"Контекст"}</div><div style={{fontSize:12,color:darkMode?"#CBD5E1":"#475569",marginTop:3}}>Общий текст для вопросов 26–30. Сначала прочитайте ситуацию, затем выберите ответ.</div></div></div><div style={{fontSize:14,lineHeight:1.8,color:darkMode?"#E2E8F0":"#0C4A6E",overflowWrap:"anywhere"}}><LessonRichText text={q.ctx}/></div></section>}
           <div style={{fontSize:17,fontWeight:700,lineHeight:1.65,color:"#1E1B4B"}}>{q.q}</div>
           {q.topic&&<div style={{marginTop:6,...C.tag,...C.sec,fontSize:10}}>{q.topic}</div>}
         </div>
