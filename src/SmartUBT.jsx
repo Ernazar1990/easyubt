@@ -5145,7 +5145,18 @@ function SmartUBTInner(){
     const tops=(content.topics||{})[subjectId]||[];
     if(!sub)return null;
     const unlockedIds=content.unlockedLessons?.[subjectId]||[];
+    const isSuperAdminPreview=user?.role==="superadmin";
     const isEnrolled=user?.role==="superadmin"||user?.role==="admin"||user?.plan==="premium"||user?.plan==="basic"||(user?.plan==="package"&&(PACKAGES.find(p=>p.id===user.packageId)?.subjects||[]).includes(subjectId));
+    const isLessonComplete=(lesson)=>{
+      const lp=user?.lessonProgress?.[lesson.id]||{};
+      const bekituOk=(lp.bekituScore||0)>=80;
+      if(lesson.id.endsWith("_review"))return bekituOk;
+      const videoOk=!lesson.videoUrl||!!lp.videoWatched;
+      const konspektOk=!!lp.konspektDone;
+      const jazbaOk=!!lp.jazbaDone||(content.writingTasks?.[lesson.id]||[]).length===0;
+      const hwOk=(lp.hwScore||0)>=80;
+      return videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk;
+    };
     // weekly plan check
     const wp=checkWeeklyProgress(user?.studyPlan);
     return(
@@ -5183,12 +5194,19 @@ function SmartUBTInner(){
             </div>
             <div style={{padding:14,display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(160px,45%),1fr))",gap:10}}>
               {tp.lessons.map((ls,li)=>{
-                const done=user?.progress?.[ls.id];
-                const unlocked=isEnrolled||(user?.plan==="free"&&ti===0&&li===0)||unlockedIds.includes(ls.id)||ls.isFree;
+                const done=isLessonComplete(ls);
+                const previousTopic=tops[ti-1];
+                const sequenceUnlocked=isSuperAdminPreview||ti===0||(previousTopic?.lessons||[]).every(isLessonComplete);
+                const courseAccess=isEnrolled||(user?.plan==="free"&&ti===0&&li===0)||unlockedIds.includes(ls.id)||ls.isFree;
+                const unlocked=isSuperAdminPreview||(sequenceUnlocked&&courseAccess);
                 return(
                   <div key={ls.id}
                     onClick={()=>{
-                      if(!unlocked){setAdminModal({type:"payment"});return;}
+                      if(!unlocked){
+                        if(!sequenceUnlocked)showToast(`Алдыңғы тарауды аяқтаңыз: ${previousTopic?.title||""}`,"err");
+                        else setAdminModal({type:"payment"});
+                        return;
+                      }
                       setTopicId(tp.id);setLessonId(ls.id);setLessonTab(ls.id.endsWith("_review")?"bekitu":"video");setGameMode(null);setPage("lesson");
                     }}
                     style={{background:done?"#F0FFF4":unlocked?"#FAFAFE":"#F5F5F5",borderRadius:14,padding:14,
@@ -5205,7 +5223,7 @@ function SmartUBTInner(){
                         <div style={{fontWeight:700,fontSize:13,color:unlocked?"#1E1B4B":"#9CA3AF",lineHeight:1.3}}>{ls.title}</div>
                         {unlocked
                           ?<div style={{fontSize:11,color:"#9CA3AF",marginTop:3}}>⏱ {ls.duration} • 📹 Видео • 📄 PDF</div>
-                          :<div style={{fontSize:11,color:"#EF4444",marginTop:3,fontWeight:600}}>🔒 Жазылу керек</div>}
+                          :<div style={{fontSize:11,color:"#EF4444",marginTop:3,fontWeight:600}}>{!sequenceUnlocked?"🔒 Алдыңғы тарауды аяқтаңыз":"🔒 Жазылу керек"}</div>}
                       </div>
                     </div>
                   </div>
@@ -5256,7 +5274,9 @@ function SmartUBTInner(){
     const hwOk     = (lp.hwScore||0)>=80;
     const errWork  = content.lessonErrorWork?.[lessonId];
     const errHasContent = !!(errWork?.videoUrl||errWork?.pdfUrl);
-    const fullyDone= videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk&&errHasContent;
+    const isReview=lesson.id.endsWith("_review");
+    const isSuperAdminPreview=user?.role==="superadmin";
+    const fullyDone=isReview?bekituOk:(videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk);
 
     const saveLp=(patch)=>updateUser(prev=>({lessonProgress:{...prev.lessonProgress,[lessonId]:{...(prev.lessonProgress?.[lessonId]||{}),...patch}}}));
 
@@ -5270,17 +5290,16 @@ function SmartUBTInner(){
     const noteText=lessonNote; const setNoteText=setLessonNote;
 
     /* ── tab definitions ── */
-    const isReview=lesson.id.endsWith("_review");
     const STEPS=isReview?[
       {id:"bekitu",  icon:"📝", label:"Тарау тесті",  unlocked:true,     done:bekituOk},
-      {id:"error",   icon:"🔄", label:"Қатемен жұмыс",unlocked:bekituOk, done:bekituOk&&errHasContent},
+      {id:"error",   icon:"🔄", label:"Қатемен жұмыс",unlocked:isSuperAdminPreview||bekituOk, done:bekituOk&&errHasContent},
     ]:[
       {id:"video",icon:"📹",label:"Видео",unlocked:true,done:!!lp.videoWatched},
-      {id:"bekitu",  icon:"✅", label:"Бекіту",      unlocked:videoOk,        done:bekituOk},
-      {id:"konspekt",icon:"📄", label:"Конспект",    unlocked:bekituOk,       done:konspektOk},
-      {id:"jazba",   icon:"✏️", label:"Жазба",       unlocked:konspektOk,     done:jazbaOk},
-      {id:"hw",      icon:"📝", label:"Үй жұмысы",   unlocked:jazbaOk,        done:hwOk},
-      {id:"error",   icon:"🔄", label:"Қатемен жұмыс",unlocked:hwOk,          done:hwOk&&errHasContent},
+      {id:"bekitu",  icon:"✅", label:"Бекіту",      unlocked:isSuperAdminPreview||videoOk,        done:bekituOk},
+      {id:"konspekt",icon:"📄", label:"Конспект",    unlocked:isSuperAdminPreview||bekituOk,       done:konspektOk},
+      {id:"jazba",   icon:"✏️", label:"Жазба",       unlocked:isSuperAdminPreview||konspektOk,     done:jazbaOk},
+      {id:"hw",      icon:"📝", label:"Үй жұмысы",   unlocked:isSuperAdminPreview||jazbaOk,        done:hwOk},
+      {id:"error",   icon:"🔄", label:"Қатемен жұмыс",unlocked:isSuperAdminPreview||hwOk,          done:hwOk&&errHasContent},
     ];
 
     const curStep=STEPS.find(s=>s.id===lessonTab)||STEPS[0];
@@ -5412,7 +5431,7 @@ function SmartUBTInner(){
 
         {/* ══ 2. БЕКІТУ ══ */}
         {lessonTab==="bekitu"&&(
-          !isReview&&!videoOk?lockedBox("Алдымен видеоны қараңыз 📹"):(
+          !isSuperAdminPreview&&!isReview&&!videoOk?lockedBox("Алдымен видеоны қараңыз 📹"):(
           <div>
             <div style={{...C.card,padding:24}}>
               <div style={{fontWeight:900,fontSize:18,marginBottom:4}}>✅ Бекіту тапсырмасы</div>
@@ -5481,7 +5500,7 @@ function SmartUBTInner(){
 
         {/* ══ 3. КОНСПЕКТ ══ */}
         {lessonTab==="konspekt"&&(
-          !bekituOk?lockedBox("Алдымен бекіту тестін 80%+ орындаңыз ✅"):(
+          !isSuperAdminPreview&&!bekituOk?lockedBox("Алдымен бекіту тестін 80%+ орындаңыз ✅"):(
           (()=>{
             const lessonPdf=content.lessonPdfs?.[lessonId]?.pdfUrl||lesson.pdfUrl;
             const lessonGoogleDoc=getGoogleDocsEmbedUrl(lesson.googleDocUrl);
@@ -5561,7 +5580,7 @@ function SmartUBTInner(){
 
         {/* ══ 4. ЖАЗБА ══ */}
         {lessonTab==="jazba"&&(
-          !konspektOk?lockedBox("Алдымен конспектпен танысыңыз 📄"):(
+          !isSuperAdminPreview&&!konspektOk?lockedBox("Алдымен конспектпен танысыңыз 📄"):(
           <div style={{...C.card,padding:24}}>
             <div style={{fontWeight:900,fontSize:18,marginBottom:4}}>✏️ Жазба тапсырмасы</div>
             <p style={{color:"#6B7280",fontSize:13,marginBottom:16}}>
@@ -5626,7 +5645,7 @@ function SmartUBTInner(){
 
         {/* ══ 5. ҮЙ ЖҰМЫСЫ ══ */}
         {lessonTab==="hw"&&(
-          !jazbaOk?lockedBox("Алдымен жазба тапсырмасын орындаңыз ✏️"):(
+          !isSuperAdminPreview&&!jazbaOk?lockedBox("Алдымен жазба тапсырмасын орындаңыз ✏️"):(
           <div style={{...C.card,padding:24}}>
             <div style={{fontWeight:900,fontSize:18,marginBottom:4}}>📝 Үй жұмысы</div>
             <p style={{color:"#6B7280",fontSize:13,marginBottom:16,lineHeight:1.6}}>
@@ -5686,7 +5705,7 @@ function SmartUBTInner(){
 
         {/* ══ 6. ҚАТЕМЕН ЖҰМЫС ══ */}
         {lessonTab==="error"&&(
-          !hwOk?lockedBox("Алдымен үй жұмысын 80%+ орындаңыз 📝"):(
+          !isSuperAdminPreview&&!hwOk?lockedBox("Алдымен үй жұмысын 80%+ орындаңыз 📝"):(
           <div>
             <div style={{...C.card,padding:24,marginBottom:14}}>
               <div style={{fontWeight:900,fontSize:18,marginBottom:4}}>🔄 Қатемен жұмыс</div>
