@@ -307,3 +307,29 @@ export function getGeneratedFixQuestions(lessonId, topics) {
   }
   return byId.get(lessonId) || [];
 }
+
+// Reuse lesson-specific checks as short-answer writing prompts when an admin
+// has not authored a separate writing task bank for that lesson.
+export function getGeneratedWritingTasks(lessonId, topics, banks = {}) {
+  const topicLessons = Object.values(topics || {}).flatMap((chapters) => (chapters || []).flatMap((chapter) => chapter.lessons || []));
+  const lesson = topicLessons.find((item) => item.id === lessonId);
+  if (!lesson) return [];
+  const bankQuestions = [banks.lessonTests?.[lessonId], banks.hwTests?.[lessonId]].flatMap((items) => items || []);
+  const source = [...bankQuestions, ...getGeneratedFixQuestions(lessonId, topics)];
+  const seen = new Set();
+  const tasks = [];
+  for (const [index, q] of source.entries()) {
+    let answer = q.answer ?? q.correctAnswer ?? "";
+    if (!answer && Array.isArray(q.ans_all) && Array.isArray(q.opts)) answer = q.ans_all.map((i) => q.opts[i]).filter(Boolean).join("; ");
+    else if (!answer && Number.isInteger(q.ans) && Array.isArray(q.opts)) answer = q.opts[q.ans] || "";
+    else if (!answer && Array.isArray(q.pairs)) answer = q.pairs.map((pair) => `${pair.left}: ${pair.right}`).join("; ");
+    answer = String(answer).trim();
+    const question = String(q.q || q.question || "").trim();
+    const key = answer.toLocaleLowerCase("kk-KZ");
+    if (!question || !answer || answer.length > 240 || seen.has(key)) continue;
+    seen.add(key);
+    tasks.push({id:`${lessonId}_auto_writing_${index}`,type:"blank",question:`${question}\nЖауапты жазбаша енгізіңіз.`,answer,hint:`Тақырып: ${q.topic || lesson.title}`});
+    if (tasks.length >= 10) break;
+  }
+  return tasks;
+}

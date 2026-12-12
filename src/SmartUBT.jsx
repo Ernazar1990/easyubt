@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import * as mammoth from "mammoth";
 import { FINAL_EXTRA } from "./finalExtra.js";
 import { answerFromKnowledgeBase } from "./knowledgeAssistant.js";
-import { getGeneratedFixQuestions, getLessonDescription } from "./lessonPractice.js";
+import { getGeneratedFixQuestions, getGeneratedWritingTasks, getLessonDescription } from "./lessonPractice.js";
 
 /* ════ RECHARTS ════ */
 /* Recharts CDN жүктеу алынып тасталды — Vite React-ты window.React етіп шығармайтындықтан, бұл UMD скрипт ешқашан дұрыс жұмыс істей алмайды (Layer.tsx: forwardRef қатесі). Статистика беті график компоненттерінің жоқтығын өзі тексеріп, оларсыз көрсетеді. */
@@ -144,6 +144,7 @@ const toDbUser=(u)=>({
   unlock_code:u.unlockCode||null,
   status:u.status||"active",
   auth_id:u.authId||null,
+  progress:{...(u.progress||{}),lessonProgress:u.lessonProgress||{},mistakes:u.mistakes||{},notes:u.notes||{},homework:u.homework||{},scores:u.scores||[]},
 });
 
 // db (snake_case) -> local (camelCase), merged on top of an existing local user if present
@@ -153,6 +154,11 @@ const fromDbUser=(row,existingLocal=null)=>({
   id:existingLocal?.id||row.id,
   unlockCode:row.unlock_code,
   authId:row.auth_id,
+  lessonProgress:row.progress?.lessonProgress||existingLocal?.lessonProgress||{},
+  mistakes:row.progress?.mistakes||existingLocal?.mistakes||{},
+  notes:row.progress?.notes||existingLocal?.notes||{},
+  homework:row.progress?.homework||existingLocal?.homework||{},
+  scores:row.progress?.scores||existingLocal?.scores||[],
   createdAt:existingLocal?.createdAt||(row.created_at?new Date(row.created_at).toLocaleDateString("kk-KZ"):""),
 });
 
@@ -2790,11 +2796,12 @@ function LessonsView({selSub,selTopic,getTops,setContent,setView,setModal,delLes
                 }
                 <div style={{display:"flex",gap:4,flexWrap:"wrap",alignItems:"center"}}>
                   <span style={{...GC.tag,...GC.sec,fontSize:10}}>⏱ {ls.duration}</span>
-                  {ls.videoUrl&&<span style={{...GC.tag,background:"#EEF2FF",color:"#4F46E5",fontSize:10}}>📹</span>}
-                  {ls.pdfUrl&&<span style={{...GC.tag,background:"#F0FFF4",color:"#22C55E",fontSize:10}}>📄</span>}
-                  {bQs.length>0&&<span style={{...GC.tag,background:"#FFFBEB",color:"#F59E0B",fontSize:10}}>✅{bQs.length}</span>}
-                  {hQs.length>0&&<span style={{...GC.tag,background:"#FFF5F5",color:"#EF4444",fontSize:10}}>📝{hQs.length}</span>}
-                  {hasErr&&<span style={{...GC.tag,background:"#F0FFF4",color:"#22C55E",fontSize:10}}>🔄</span>}
+                  <span title="Бейне" style={{...GC.tag,background:ls.videoUrl?"#EEF2FF":"#FEF2F2",color:ls.videoUrl?"#4F46E5":"#EF4444",fontSize:10}}>{ls.videoUrl?"✅ Бейне":"⚠️ Бейне жоқ"}</span>
+                  <span title="Конспект PDF немесе Google Docs" style={{...GC.tag,background:(ls.pdfUrl||ls.googleDocUrl||ls.description)?"#F0FFF4":"#FEF2F2",color:(ls.pdfUrl||ls.googleDocUrl||ls.description)?"#22C55E":"#EF4444",fontSize:10}}>{(ls.pdfUrl||ls.googleDocUrl||ls.description)?"✅ Конспект":"⚠️ Конспект жоқ"}</span>
+                  <span title="Бекіту тапсырмалары" style={{...GC.tag,background:bQs.length?"#FFFBEB":"#FEF2F2",color:bQs.length?"#F59E0B":"#EF4444",fontSize:10}}>{bQs.length?`✅ Бекіту ${bQs.length}`:"⚠️ Бекіту жоқ"}</span>
+                  <span title="Үй жұмысы" style={{...GC.tag,background:hQs.length?"#FFF5F5":"#FEF2F2",color:hQs.length?"#EF4444":"#EF4444",fontSize:10}}>{hQs.length?`✅ Үй жұмысы ${hQs.length}`:"⚠️ Үй жұмысы жоқ"}</span>
+                  <span title="Жазба тапсырмасы" style={{...GC.tag,background:((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length?"#F0FDF4":"#FEF2F2",color:((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length?"#16A34A":"#EF4444",fontSize:10}}>{((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length?`✅ Жазба ${((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length}`:"⚠️ Жазба жоқ"}</span>
+                  <span title="Қатемен жұмыс материалы" style={{...GC.tag,background:hasErr?"#F0FFF4":"#FEF2F2",color:hasErr?"#22C55E":"#EF4444",fontSize:10}}>{hasErr?"✅ Қате талдауы":"⚠️ Қате талдауы жоқ"}</span>
                   {ls.isFree&&<span style={{...GC.tag,background:"#EEF2FF",color:"#4F46E5",fontSize:10}}>🔓</span>}
                 </div>
                 {allTops.length>1&&(
@@ -4132,6 +4139,7 @@ function SmartUBTInner(){
       const nu={...prev,...(typeof upd==="function"?upd(prev):upd)};
       sS("ubt3_user",nu);
       setUsers(p=>p.map(u=>u.id===nu.id?nu:u));
+      if(nu?.role==="student")sbUpsertUser(nu);
       return nu;
     });
   },[]);
@@ -4196,9 +4204,9 @@ function SmartUBTInner(){
     Object.keys(FINAL_EXTRA).forEach(lid=>extraFor(lid).forEach(q=>add(q,lessonInfo[lid]?.lesson||lid)));
     return idx;
   };
-  const startQuestionsTest=(qs,sid,mode,mins)=>{
+  const startQuestionsTest=(qs,sid,mode,mins,lessonId=null)=>{
     if(!qs||!qs.length)return showToast("Сұрақтар табылмады","err");
-    setTest({sid:sid||"chemistry",qs,curr:0,ans:{},time:(mins||Math.max(5,qs.length*2))*60,done:false,mode});
+    setTest({sid:sid||"chemistry",qs,curr:0,ans:{},time:(mins||Math.max(5,qs.length*2))*60,done:false,mode,lessonId});
     setPage("test");
   };
   const startMistakeTest=(dueOnly)=>{
@@ -4236,11 +4244,12 @@ function SmartUBTInner(){
         const mb={...(prev.mistakes||{})};
         detailed.forEach(q=>{
           const rec=mb[q.id];
-          if(q.pts<q.w){mb[q.id]={...(rec||{}),n:((rec&&rec.n)||0)+1,topic:idx[q.id]?.topic||rec?.topic||"",last:todayStr,next:addDays(2),stage:0};}
-          else if(rec&&ts.mode==="errors"){
+          if(q.pts<q.w){mb[q.id]={...(rec||{}),n:((rec&&rec.n)||0)+1,topic:idx[q.id]?.topic||rec?.topic||"",lessonId:ts.lessonId||rec?.lessonId||null,question:q.q||rec?.question||"",explanation:q.exp||rec?.explanation||"",last:todayStr,next:addDays(2),stage:0};}
+          else if(rec&&(ts.mode==="errors"||ts.mode==="lesson-error")){
             if((rec.stage||0)>=1)delete mb[q.id];else mb[q.id]={...rec,stage:1,next:addDays(7),last:todayStr};
           }
         });
+        if(ts.lessonId&&ts.mode==="lesson-error")patch.lessonProgress={...(patch.lessonProgress||prev.lessonProgress||{}),[ts.lessonId]:{...(prev.lessonProgress?.[ts.lessonId]||{}),errorPracticeDone:score>=80,errorPracticeScore:score}};
         patch.mistakes=mb;
         const hwUpd=ts.mode==="hw"&&ts.lessonId?{[ts.lessonId+"_result"]:{score,correct:ok,total:ts.qs.length,detailedQs:detailed,date:r.date}}:{};
         patch.homework={...(prev.homework||{}),...hwUpd};
@@ -5153,9 +5162,11 @@ function SmartUBTInner(){
       if(lesson.id.endsWith("_review"))return bekituOk;
       const videoOk=!lesson.videoUrl||!!lp.videoWatched;
       const konspektOk=!!lp.konspektDone;
-      const jazbaOk=!!lp.jazbaDone||(content.writingTasks?.[lesson.id]||[]).length===0;
+      const writingTasks=(content.writingTasks?.[lesson.id]?.length?content.writingTasks[lesson.id]:getGeneratedWritingTasks(lesson.id,content.topics||TOPICS,content));
+      const jazbaOk=!!lp.jazbaDone||writingTasks.length===0;
       const hwOk=(lp.hwScore||0)>=80;
-      return videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk;
+      const errorOk=!(lp.hwResult?.wrong||[]).length||!!lp.errorPracticeDone;
+      return videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk&&errorOk;
     };
     // weekly plan check
     const wp=checkWeeklyProgress(user?.studyPlan);
@@ -5270,20 +5281,21 @@ function SmartUBTInner(){
     const videoOk  = !hasVideo || !!lp.videoWatched;
     const bekituOk = (lp.bekituScore||0)>=80;
     const konspektOk= !!lp.konspektDone;
-    const jazbaOk  = !!lp.jazbaDone || (content.writingTasks?.[lessonId]||[]).length===0;
+    const writingQs=(content.writingTasks?.[lessonId]?.length?content.writingTasks[lessonId]:getGeneratedWritingTasks(lessonId,content.topics||TOPICS,content));
+    const jazbaOk  = !!lp.jazbaDone || writingQs.length===0;
     const hwOk     = (lp.hwScore||0)>=80;
     const errWork  = content.lessonErrorWork?.[lessonId];
     const errHasContent = !!(errWork?.videoUrl||errWork?.pdfUrl);
     const isReview=lesson.id.endsWith("_review");
     const isSuperAdminPreview=user?.role==="superadmin";
-    const fullyDone=isReview?bekituOk:(videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk);
+    const errorOk=!(lp.hwResult?.wrong||[]).length||!!lp.errorPracticeDone;
+    const fullyDone=isReview?bekituOk:(videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk&&errorOk);
 
     const saveLp=(patch)=>updateUser(prev=>({lessonProgress:{...prev.lessonProgress,[lessonId]:{...(prev.lessonProgress?.[lessonId]||{}),...patch}}}));
 
     const savedFixQs=content.lessonTests?.[lessonId]||[];
     const fixQs    = savedFixQs.length?savedFixQs:getGeneratedFixQuestions(lessonId,content.topics||TOPICS);
     const hwQs     = content.hwTests?.[lessonId]||[];
-    const writingQs= content.writingTasks?.[lessonId]||[];
     const hwResult = lp.hwResult||null;
     const lastFixResult=myResults.filter(r=>r.sid===subjectId&&r.mode==="fix"&&r.lessonId===lessonId).slice(-1)[0];
 
@@ -5408,7 +5420,7 @@ function SmartUBTInner(){
                     💡 Видеоны толық тамашалаған соң <b>«Видеоны аяқтадым»</b> батырмасын басыңыз.
                   </div>
                   <button style={{...C.btn,...C.pri,width:"100%",padding:"13px 0",fontSize:15,fontWeight:800}} onClick={()=>{
-                    saveLp({videoWatched:true});
+                    saveLp({videoWatched:true,videoWatchedAt:new Date().toISOString()});
                     updateUser(prev=>({xp:(prev.xp||0)+10}));
                     showToast("Видео аяқталды! +10 XP ✅");
                     setLessonTab("bekitu");
@@ -5614,7 +5626,7 @@ function SmartUBTInner(){
                     writingQs.forEach((q,i)=>{const ua=(writingAnswers[i]||"").trim().toLowerCase();const ca=q.answer.trim().toLowerCase();if(ua===ca||ca.split("|").some(v=>ua===v.trim().toLowerCase()))ok++;});
                     const pct=Math.round(ok/writingQs.length*100);
                     setWritingChecked(true);setWritingScore(pct);
-                    saveLp({jazbaDone:true,jazbaScore:pct});
+                    saveLp({jazbaDone:pct>=70,jazbaScore:pct});
                     updateUser(prev=>({xp:(prev.xp||0)+15}));
                     showToast(pct>=70?`${ok}/${writingQs.length} дұрыс! +15 XP 🎉`:`${ok}/${writingQs.length} дұрыс`,pct>=70?"ok":"err");
                   }}>✅ Тексеру</button>
@@ -5673,10 +5685,10 @@ function SmartUBTInner(){
                     <div style={{fontWeight:900,fontSize:28,color:"#22C55E"}}>{lp.hwScore}%</div>
                     <div style={{color:"#6B7280",fontSize:13}}>Өте жақсы нәтиже!</div>
                   </div>
-                  {lp.hwResult&&(lp.hwResult.detailedQs||[]).filter(q=>q.userAns!==q.ans).length>0&&(
+                  {lp.hwResult&&(lp.hwResult.detailedQs||[]).filter(q=>q.pts<q.w).length>0&&(
                     <div style={{marginBottom:14}}>
                       <div style={{fontWeight:700,fontSize:13,marginBottom:8,color:"#EF4444"}}>❌ Қателер:</div>
-                      {(lp.hwResult.detailedQs||[]).filter(q=>q.userAns!==q.ans).map((q,i)=>(
+                      {(lp.hwResult.detailedQs||[]).filter(q=>q.pts<q.w).map((q,i)=>(
                         <div key={i} style={{...C.card,marginBottom:6,padding:"10px 14px",borderLeft:"4px solid #EF4444"}}>
                           <div style={{fontWeight:700,fontSize:12,marginBottom:4}}>{q.q}</div>
                           <div style={{fontSize:11,color:"#EF4444"}}>Сіз: {q.opts[q.userAns]??"-"}</div>
@@ -5736,11 +5748,13 @@ function SmartUBTInner(){
                       {(lp.hwResult.detailedQs||[]).filter(q=>q.userAns!==q.ans).map((q,i)=>(
                         <div key={i} style={{...C.card,marginBottom:8,padding:"12px 14px",borderLeft:"4px solid #EF4444"}}>
                           <div style={{fontWeight:700,fontSize:13,marginBottom:4}}>{q.q}</div>
-                          <div style={{fontSize:12,color:"#EF4444",marginBottom:2}}>❌ Сіздің жауабыңыз: <b>{q.opts[q.userAns]??"-"}</b></div>
-                          <div style={{fontSize:12,color:"#22C55E",marginBottom:4}}>✅ Дұрыс жауап: <b>{q.opts[q.ans]}</b></div>
+                          <div style={{fontSize:12,color:"#EF4444",marginBottom:2}}>❌ Қате жауап берілді</div>
+                          <div style={{fontSize:12,color:"#22C55E",marginBottom:4}}>✅ Дұрыс жауап: <b>{q.opts?.[q.ans_all?.[0]??q.ans]??q.answer??"Түсіндірмені қараңыз"}</b></div>
                           {q.exp&&<div style={{background:"#EEF2FF",borderRadius:8,padding:"6px 10px",fontSize:12,color:"#4338CA"}}>💡 {q.exp}</div>}
+                          {q.topic&&<div style={{fontSize:11,color:"#64748B",marginTop:5}}>Тақырып: {q.topic}</div>}
                         </div>
                       ))}
+                      <button style={{...C.btn,...C.warn,width:"100%",marginTop:10}} onClick={()=>startQuestionsTest(lp.hwResult.detailedQs.filter(q=>q.pts<q.w).map(q=>({...q})),subjectId,"lesson-error",10,lessonId)}>🔄 Осы қателерді қайта орындау</button>
                     </div>
                   )}
                 </div>
@@ -5945,7 +5959,7 @@ function SmartUBTInner(){
       else if(result.mode==="errors"||result.mode==="practice")startMistakeTest(false);
       else startTest(test.sid);
     };
-    const hasNextLessonSection=!!result.lessonId&&(result.mode==="fix"||result.mode==="hw")&&result.score>=80;
+    const hasNextLessonSection=!!result.lessonId&&(result.mode==="fix"||result.mode==="hw"||result.mode==="lesson-error")&&result.score>=80;
     const nextLessonTab=result.mode==="fix"?(String(result.lessonId).endsWith("_review")?"error":"konspekt"):"error";
     const nextLessonSectionLabel=nextLessonTab==="konspekt"?"Конспектке өту":"Қатемен жұмысқа өту";
     const goToNextLessonSection=()=>{
@@ -6535,7 +6549,7 @@ function SmartUBTInner(){
     const [lbFilter,setLbFilter]=React.useState("all"); // "all"|"week"|"month"
     const allResultsRaw=gS("ubt3_results",[]);
     const now=new Date();
-    const allResults=allResultsRaw.filter(r=>{
+    const allResults=allResultsRaw.filter(r=>!r.mode||["main","ubt","fix","hw"].includes(r.mode)).filter(r=>{
       if(lbFilter==="week"){const d=new Date(r.rawDate||r.date);return(now-d)<7*86400000;}
       if(lbFilter==="month"){const d=new Date(r.rawDate||r.date);return(now-d)<30*86400000;}
       return true;
@@ -6551,7 +6565,7 @@ function SmartUBTInner(){
     // Also add from users list
     users.filter(u=>u.role==="student").forEach(u=>{
       if(!userScores[u.id]){
-        const rs=results.filter(r=>r.userId===u.id||r.userId===String(u.id));
+        const rs=allResults.filter(r=>r.userId===u.id||r.userId===String(u.id));
         if(rs.length>0){
           const avg=Math.round(rs.reduce((a,r)=>a+r.score,0)/rs.length);
           userScores[u.id]={total:avg*rs.length,count:rs.length,best:Math.max(...rs.map(r=>r.score)),name:u.name,avatar:u.avatar||"👤"};
@@ -6561,9 +6575,23 @@ function SmartUBTInner(){
       }
     });
     const ranked=Object.entries(userScores)
-      .map(([id,s])=>({id,name:s.name,avatar:s.avatar,avg:s.count>0?Math.round(s.total/s.count):0,best:s.best,count:s.count}))
-      .filter(u=>u.count>0)
-      .sort((a,b)=>b.avg-a.avg);
+      .map(([id,s])=>{
+        const student=users.find(u=>String(u.id)===String(id));
+        const courseLessons=Object.values(content.topics||{}).flatMap(ts=>(ts||[]).flatMap(t=>t.lessons||[]));
+        const eligible=courseLessons.filter(l=>!l.id.endsWith("_review"));
+        const lp=student?.lessonProgress||{};
+        const completed=eligible.filter(l=>{
+          const p=lp[l.id]||{};
+          const writing=(content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content));
+          const needsError=(p.hwResult?.wrong||[]).length>0;
+          return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writing.length||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80&&(!needsError||p.errorPracticeDone);
+        }).length;
+        const progressPct=eligible.length?Math.round(completed/eligible.length*100):0;
+        const studyScore=Math.round((s.count?Math.round(s.total/s.count):0)*0.6+progressPct*0.4);
+        return {id,name:s.name,avatar:s.avatar,avg:s.count>0?Math.round(s.total/s.count):0,best:s.best,count:s.count,completed,lessonCount:eligible.length,progressPct,studyScore};
+      })
+      .filter(u=>u.count>0||u.completed>0)
+      .sort((a,b)=>b.studyScore-a.studyScore||b.avg-a.avg);
     const medals=["🥇","🥈","🥉"];
     const myRank=ranked.findIndex(r=>r.id===String(user?.id)||r.id===user?.id)+1;
     const myEntry=ranked.find(r=>r.id===String(user?.id)||r.id===user?.id);
@@ -6572,7 +6600,7 @@ function SmartUBTInner(){
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
           <div>
             <h2 style={{fontWeight:900,fontSize:22,color:darkMode?"#E2E8FF":"#1E1B4B"}}>🏆 Рейтинг</h2>
-            <div style={{fontSize:13,color:darkMode?"#9BA3BF":"#9CA3AF"}}>{ranked.length} оқушы • Орташа балл бойынша</div>
+            <div style={{fontSize:13,color:darkMode?"#9BA3BF":"#9CA3AF"}}>{ranked.length} оқушы • Тест нәтижесі (60%) + оқу прогресі (40%)</div>
           </div>
         </div>
         {/* My rank card */}
@@ -6582,7 +6610,7 @@ function SmartUBTInner(){
               <div style={{fontSize:36,fontWeight:900,color:"#FCD34D",minWidth:50,textAlign:"center"}}>#{myRank}</div>
               <div style={{flex:1}}>
                 <div style={{fontWeight:800,fontSize:16,color:"#fff"}}>{myEntry.name} (Сіз)</div>
-                <div style={{fontSize:13,color:"rgba(255,255,255,0.7)"}}>Орт. балл: {myEntry.avg}% • Тест: {myEntry.count} • Үздік: {myEntry.best}%</div>
+                <div style={{fontSize:13,color:"rgba(255,255,255,0.7)"}}>Жалпы ұпай: {myEntry.studyScore}% • Орт. тест: {myEntry.avg}% • Сабақ: {myEntry.completed}/{myEntry.lessonCount}</div>
               </div>
               <div style={{fontSize:40}}>{myEntry.avatar||"👤"}</div>
             </div>
@@ -6596,8 +6624,8 @@ function SmartUBTInner(){
                 <div style={{fontSize:32}}>{medals[i]}</div>
                 <div style={{fontSize:28,marginBottom:4}}>{u.avatar||"👤"}</div>
                 <div style={{fontWeight:800,fontSize:12,color:"#1E1B4B",marginBottom:2}}>{u.name.split(" ")[0]}</div>
-                <div style={{fontWeight:900,fontSize:20,color:i===0?"#D97706":"#374151"}}>{u.avg}%</div>
-                <div style={{fontSize:10,color:"#9CA3AF"}}>{u.count} тест</div>
+                <div style={{fontWeight:900,fontSize:20,color:i===0?"#D97706":"#374151"}}>{u.studyScore}%</div>
+                <div style={{fontSize:10,color:"#9CA3AF"}}>жалпы оқу балы</div>
               </div>
             ))}
           </div>
@@ -6617,8 +6645,8 @@ function SmartUBTInner(){
                   <div style={{fontSize:12,color:darkMode?"#9BA3BF":"#9CA3AF"}}>{u.count} тест тапсырды</div>
                 </div>
                 <div style={{textAlign:"right"}}>
-                  <div style={{fontWeight:900,fontSize:18,color:u.avg>=80?"#22C55E":u.avg>=60?"#F59E0B":"#EF4444"}}>{u.avg}%</div>
-                  <div style={{fontSize:11,color:darkMode?"#9BA3BF":"#9CA3AF"}}>Үздік: {u.best}%</div>
+                  <div style={{fontWeight:900,fontSize:18,color:u.studyScore>=80?"#22C55E":u.studyScore>=60?"#F59E0B":"#EF4444"}}>{u.studyScore}%</div>
+                  <div style={{fontSize:11,color:darkMode?"#9BA3BF":"#9CA3AF"}}>Тест {u.avg}% • прогресс {u.progressPct}%</div>
                 </div>
               </div>
             );
@@ -6658,6 +6686,20 @@ function SmartUBTInner(){
       u.name?.toLowerCase().includes(searchQ.toLowerCase())||
       u.email?.toLowerCase().includes(searchQ.toLowerCase())
     );
+    const getStudentProgress=(student)=>{
+      const lessons=Object.values(content.topics||{}).flatMap(ts=>(ts||[]).flatMap(t=>(t.lessons||[]).map(l=>({...l,topicTitle:t.title})))).filter(l=>!l.id.endsWith("_review"));
+      const done=lessons.filter(l=>{
+        const p=student.lessonProgress?.[l.id]||{};const writing=(content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content));
+        return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writing.length||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80;
+      }).length;
+      const watched=lessons.filter(l=>student.lessonProgress?.[l.id]?.videoWatched).length;
+      const notes=lessons.filter(l=>student.lessonProgress?.[l.id]?.konspektDone).length;
+      const fix=lessons.filter(l=>student.lessonProgress?.[l.id]?.bekituScore>=80).length;
+      const homework=lessons.filter(l=>student.lessonProgress?.[l.id]?.hwScore>=80).length;
+      const writing=lessons.filter(l=>((content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content))).length>0&&student.lessonProgress?.[l.id]?.jazbaScore>=70).length;
+      const error=lessons.filter(l=>student.lessonProgress?.[l.id]?.errorPracticeDone).length;
+      return {lessons,done,watched,notes,fix,homework,writing,error,pct:lessons.length?Math.round(done/lessons.length*100):0};
+    };
 
     // ── Sidebar ──
     const Sidebar=()=>(
@@ -6834,7 +6876,7 @@ function SmartUBTInner(){
         {/* Table */}
         <div style={{background:"#fff",borderRadius:16,overflow:"hidden",border:"1px solid #EEF0FF"}}>
           {/* Table header */}
-          <div style={{display:"grid",gridTemplateColumns:"2fr 2fr 1fr 1fr 1.2fr auto",gap:12,padding:"12px 20px",background:"#F9FAFB",borderBottom:"1px solid #EEF0FF"}}>
+              <div style={{display:"grid",gridTemplateColumns:"2fr 1.5fr 1.2fr 1.3fr 1.2fr auto",gap:12,padding:"12px 20px",background:"#F9FAFB",borderBottom:"1px solid #EEF0FF"}}>
             {["ОҚУШЫ","ПӘНДЕР / КОД","МЕРЗІМІ","БАЛЛ/XP","СТАТУС",""].map((h,i)=>(
               <div key={i} style={{fontSize:11,fontWeight:700,color:"#9CA3AF",letterSpacing:0.5}}>{h}</div>
             ))}
@@ -6844,12 +6886,13 @@ function SmartUBTInner(){
           )}
           {filteredStudents.map(u=>{
             const ur=results.filter(r=>r.userId===u.id);
+            const prog=getStudentProgress(u);
             const xp=u.xp||0;
             const planColor=u.plan==="premium"?"#22C55E":u.plan==="basic"?"#4F46E5":"#9CA3AF";
             const planBg=u.plan==="premium"?"#F0FFF4":u.plan==="basic"?"#EEF2FF":"#F3F4F6";
             const planLabel=u.plan==="premium"?"PREMIUM":u.plan==="basic"?"BASIC":"FREE";
             return(
-              <div key={u.id} style={{display:"grid",gridTemplateColumns:"2fr 2fr 1fr 1fr 1.2fr auto",gap:12,padding:"16px 20px",borderBottom:"1px solid #F3F4F6",alignItems:"center"}}>
+              <div key={u.id} style={{display:"grid",gridTemplateColumns:"2fr 1.5fr 1.2fr 1.3fr 1.2fr auto",gap:12,padding:"16px 20px",borderBottom:"1px solid #F3F4F6",alignItems:"center"}}>
                 {/* Student */}
                 <div style={{display:"flex",alignItems:"center",gap:10}}>
                   <div style={{width:38,height:38,borderRadius:12,background:"linear-gradient(135deg,#4F46E5,#7C3AED)",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,color:"#fff",fontSize:15,flexShrink:0}}>{(u.name||"?")[0]}</div>
@@ -6872,8 +6915,12 @@ function SmartUBTInner(){
                 </div>
                 {/* Date */}
                 <div style={{fontSize:12,color:"#9CA3AF"}}>{u.createdAt||"—"}</div>
-                {/* XP */}
-                <div style={{fontWeight:800,fontSize:14,color:"#F59E0B"}}>{xp.toLocaleString()} ★</div>
+                {/* Six phase learning progress */}
+                <div title="Видео / конспект / бекіту / үй жұмысы / жазба / қайталанған қатені түзету">
+                  <div style={{fontWeight:800,fontSize:13,color:"#4F46E5"}}>{prog.done}/{prog.lessons.length} сабақ • {prog.pct}%</div>
+                  <div style={{fontSize:10,color:"#64748B",lineHeight:1.5,marginTop:3}}>🎥{prog.watched} 📄{prog.notes} ✅{prog.fix} 📝{prog.homework} ✍️{prog.writing} 🔄{prog.error}</div>
+                  <div style={{height:5,background:"#E5E7EB",borderRadius:99,marginTop:5}}><div style={{height:5,width:`${prog.pct}%`,background:"linear-gradient(90deg,#4F46E5,#22C55E)",borderRadius:99}}/></div>
+                </div>
                 {/* Status */}
                 <div>
                   <span style={{background:planBg,color:planColor,borderRadius:99,padding:"4px 12px",fontSize:11,fontWeight:800}}>{planLabel}</span>
