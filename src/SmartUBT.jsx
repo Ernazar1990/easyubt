@@ -5313,6 +5313,20 @@ function SmartUBTInner(){
     const isSuperAdminPreview=user?.role==="superadmin";
     const errorOk=!(lp.hwResult?.wrong||[]).length||!!lp.errorPracticeDone;
     const fullyDone=isReview?bekituOk:(videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk&&errorOk);
+    const orderedLessons=(content.topics?.[subjectId]||[]).flatMap(t=>(t.lessons||[]).map(l=>({...l,topicId:t.id})));
+    const currentLessonIndex=orderedLessons.findIndex(l=>l.id===lessonId);
+    const nextLesson=currentLessonIndex>=0?orderedLessons[currentLessonIndex+1]:null;
+    const wasLessonCompleted=(item)=>{
+      const p=user?.lessonProgress?.[item.id]||{};
+      if(item.id.endsWith("_review"))return (p.bekituScore||0)>=80;
+      const tasks=content.writingTasks?.[item.id]?.length?content.writingTasks[item.id]:getGeneratedWritingTasks(item.id,content.topics||TOPICS,content);
+      return (!item.videoUrl||p.videoWatched)&&(p.bekituScore||0)>=80&&p.konspektDone&&(!tasks.length||p.jazbaDone&&p.jazbaScore>=70)&&(p.hwScore||0)>=80&&(!(p.hwResult?.wrong||[]).length||p.errorPracticeDone);
+    };
+    const lessonIndexInTopic=topic.lessons.findIndex(l=>l.id===lessonId);
+    const nextLessonSequenceOk=!!nextLesson&&(nextLesson.topicId===topicId
+      ?topic.lessons.slice(0,lessonIndexInTopic).every(wasLessonCompleted)
+      :topic.lessons.every(wasLessonCompleted));
+    const nextLessonHasAccess=!!nextLesson&&(isSuperAdminPreview||isEnrolled||nextLesson.isFree||(content.unlockedLessons?.[subjectId]||[]).includes(nextLesson.id));
 
     const saveLp=(patch)=>updateUser(prev=>({lessonProgress:{...prev.lessonProgress,[lessonId]:{...(prev.lessonProgress?.[lessonId]||{}),...patch}}}));
 
@@ -5802,6 +5816,24 @@ function SmartUBTInner(){
                 </div>
               )}
             </div>
+            {nextLesson&&(
+              <div style={{...C.card,padding:20,marginTop:12,border:`2px solid ${fullyDone&&nextLessonSequenceOk?"#99F6E4":"#E2E8F0"}`,background:fullyDone&&nextLessonSequenceOk?"linear-gradient(135deg,#F0FDFA,#ECFDF5)":"#F8FAFC",display:"flex",alignItems:"center",justifyContent:"space-between",gap:14,flexWrap:"wrap"}}>
+                <div style={{minWidth:180}}>
+                  <div style={{fontSize:11,fontWeight:800,color:"#0F766E",letterSpacing:.5}}>КЕЛЕСІ САБАҚ</div>
+                  <div style={{fontWeight:800,fontSize:14,color:"#17324D",marginTop:4}}>{nextLesson.title}</div>
+                  {nextLesson.topicId!==topicId&&<div style={{fontSize:11,color:"#64748B",marginTop:3}}>{(content.topics?.[subjectId]||[]).find(t=>t.id===nextLesson.topicId)?.title}</div>}
+                </div>
+                {fullyDone&&nextLessonSequenceOk&&nextLessonHasAccess?(
+                  <button style={{...C.btn,...C.pri,padding:"12px 20px",fontWeight:800,whiteSpace:"nowrap"}} onClick={()=>{
+                    setTopicId(nextLesson.topicId);setLessonId(nextLesson.id);setLessonTab(nextLesson.id.endsWith("_review")?"bekitu":"video");setGameMode(null);setPage("lesson");window.scrollTo({top:0,behavior:"smooth"});
+                  }}>▶ Келесі сабақ: Видео →</button>
+                ):!nextLessonHasAccess?(
+                  <button style={{...C.btn,...C.sec,padding:"12px 18px",whiteSpace:"nowrap"}} onClick={()=>setAdminModal({type:"payment"})}>🔒 Жазылым арқылы ашу</button>
+                ):(
+                  <div style={{fontSize:12,fontWeight:700,color:"#64748B"}}>{fullyDone?"Алдыңғы сабақтарды аяқтаңыз":"Келесі сабаққа өту үшін осы сабақты толық аяқтаңыз"}</div>
+                )}
+              </div>
+            )}
           </div>
           )
         )}
