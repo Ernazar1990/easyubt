@@ -5194,14 +5194,27 @@ function SmartUBTInner(){
             <button onClick={()=>startTest(subjectId)} style={{...C.btn,...C.pri,padding:"8px 16px",fontSize:13}}>✏️ Тест</button>
           </div>
         </div>
-        {tops.map((tp,ti)=>(
+        {tops.map((tp,ti)=>{
+          const chapterDone=tp.lessons.filter(isLessonComplete).length;
+          const chapterPct=tp.lessons.length?Math.round(chapterDone/tp.lessons.length*100):0;
+          const chapterState=chapterPct===100?"Аяқталды":chapterPct>0?"Оқылуда":"Басталмады";
+          return(
           <div key={tp.id} style={{...C.card,marginBottom:14,overflow:"hidden"}}>
-            <div style={{background:sub.bg,padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-              <div>
-                <div style={{fontWeight:900,fontSize:15,color:sub.color}}>{tp.title}</div>
-                <div style={{fontSize:12,color:sub.color+"99"}}>{tp.lessons.length} сабақ</div>
+            <div style={{background:chapterPct===100?"linear-gradient(135deg,#ECFDF5,#F0FDFA)":"linear-gradient(135deg,#F8FAFC,#F1F5F9)",padding:"15px 20px",borderBottom:"1px solid #E2E8F0"}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+                <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
+                  <div style={{width:36,height:36,borderRadius:11,background:chapterPct===100?"#0F766E":"#DCEFEB",color:chapterPct===100?"#fff":"#0F766E",display:"grid",placeItems:"center",fontWeight:900,flexShrink:0}}>{String(ti+1).padStart(2,"0")}</div>
+                  <div style={{minWidth:0}}>
+                    <div style={{fontWeight:900,fontSize:14,color:"#17324D",lineHeight:1.4}}>{tp.title}</div>
+                    <div style={{fontSize:11,color:"#64748B",marginTop:2}}>{chapterDone}/{tp.lessons.length} сабақ аяқталды</div>
+                  </div>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:9,flexShrink:0}}>
+                  <span style={{...C.tag,background:chapterPct===100?"#D1FAE5":chapterPct>0?"#CCFBF1":"#E2E8F0",color:chapterPct===100?"#047857":chapterPct>0?"#0F766E":"#64748B",fontWeight:800}}>{chapterState}</span>
+                  <span style={{fontSize:18,fontWeight:900,color:chapterPct===100?"#047857":"#0F766E"}}>{chapterPct}%</span>
+                </div>
               </div>
-              <div style={{...C.tag,background:sub.color,color:"#fff"}}>{tp.lessons.length} сабақ</div>
+              <div style={{height:6,background:"#DDE6EA",borderRadius:99,marginTop:11,overflow:"hidden"}}><div style={{height:"100%",width:`${chapterPct}%`,background:chapterPct===100?"#059669":"linear-gradient(90deg,#0F766E,#2DD4BF)",borderRadius:99,transition:"width .3s"}}/></div>
             </div>
             <div style={{padding:14,display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(160px,45%),1fr))",gap:10}}>
               {tp.lessons.map((ls,li)=>{
@@ -5232,6 +5245,15 @@ function SmartUBTInner(){
                       <div style={{width:34,height:34,borderRadius:10,background:unlocked?sub.color:"#D1D5DB",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontWeight:900,fontSize:13,flexShrink:0}}>{unlocked?"":"🔒"}</div>
                       <div>
                         <div style={{fontWeight:700,fontSize:13,color:unlocked?"#1E1B4B":"#9CA3AF",lineHeight:1.3}}>{ls.title}</div>
+                        <div style={{display:"flex",flexWrap:"wrap",gap:5,marginTop:6}}>
+                          {(()=>{const lp=user?.lessonProgress?.[ls.id]||{};const tags=[
+                            ...(ls.videoUrl?[{label:lp.videoWatched?"Видео ✓":"Видео",done:!!lp.videoWatched}]:[]),
+                            {label:lp.bekituScore!=null?`Бекіту ${lp.bekituScore}%`:"Бекіту",done:lp.bekituScore>=80},
+                            {label:lp.konspektDone?"Конспект ✓":"Конспект",done:!!lp.konspektDone},
+                            ...((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content)).length?[{label:lp.jazbaScore!=null?`Жазба ${lp.jazbaScore}%`:"Жазба",done:lp.jazbaScore>=70}]:[]),
+                            {label:lp.hwScore!=null?`Үй жұмысы ${lp.hwScore}%`:"Үй жұмысы",done:lp.hwScore>=80},
+                          ];return tags.map((tag,i)=><span key={i} style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:99,background:tag.done?"#D1FAE5":"#F1F5F9",color:tag.done?"#047857":"#64748B"}}>{tag.done?"✓ ":"○ "}{tag.label}</span>);})()}
+                        </div>
                         {unlocked
                           ?<div style={{fontSize:11,color:"#9CA3AF",marginTop:3}}>⏱ {ls.duration} • 📹 Видео • 📄 PDF</div>
                           :<div style={{fontSize:11,color:"#EF4444",marginTop:3,fontWeight:600}}>{!sequenceUnlocked?"🔒 Алдыңғы тарауды аяқтаңыз":"🔒 Жазылу керек"}</div>}
@@ -5242,7 +5264,8 @@ function SmartUBTInner(){
               })}
             </div>
           </div>
-        ))}
+        );
+        })}
         {!isEnrolled&&(
           <div style={{...C.card,background:"linear-gradient(135deg,#4F46E5,#7C3AED)",padding:24,textAlign:"center",marginBottom:14}}>
             <div style={{fontSize:36,marginBottom:8}}>🔓</div>
@@ -6690,7 +6713,8 @@ function SmartUBTInner(){
       const lessons=Object.values(content.topics||{}).flatMap(ts=>(ts||[]).flatMap(t=>(t.lessons||[]).map(l=>({...l,topicTitle:t.title})))).filter(l=>!l.id.endsWith("_review"));
       const done=lessons.filter(l=>{
         const p=student.lessonProgress?.[l.id]||{};const writing=(content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content));
-        return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writing.length||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80;
+        const needsError=(p.hwResult?.wrong||[]).length>0;
+        return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writing.length||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80&&(!needsError||p.errorPracticeDone);
       }).length;
       const watched=lessons.filter(l=>student.lessonProgress?.[l.id]?.videoWatched).length;
       const notes=lessons.filter(l=>student.lessonProgress?.[l.id]?.konspektDone).length;
@@ -6698,7 +6722,9 @@ function SmartUBTInner(){
       const homework=lessons.filter(l=>student.lessonProgress?.[l.id]?.hwScore>=80).length;
       const writing=lessons.filter(l=>((content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content))).length>0&&student.lessonProgress?.[l.id]?.jazbaScore>=70).length;
       const error=lessons.filter(l=>student.lessonProgress?.[l.id]?.errorPracticeDone).length;
-      return {lessons,done,watched,notes,fix,homework,writing,error,pct:lessons.length?Math.round(done/lessons.length*100):0};
+      const videoTotal=lessons.filter(l=>l.videoUrl).length;
+      const errorTotal=lessons.filter(l=>(student.lessonProgress?.[l.id]?.hwResult?.wrong||[]).length>0).length;
+      return {lessons,done,watched,notes,fix,homework,writing,error,videoTotal,errorTotal,pct:lessons.length?Math.round(done/lessons.length*100):0};
     };
 
     // ── Sidebar ──
@@ -6876,8 +6902,8 @@ function SmartUBTInner(){
         {/* Table */}
         <div style={{background:"#fff",borderRadius:16,overflow:"hidden",border:"1px solid #EEF0FF"}}>
           {/* Table header */}
-              <div style={{display:"grid",gridTemplateColumns:"2fr 1.5fr 1.2fr 1.3fr 1.2fr auto",gap:12,padding:"12px 20px",background:"#F9FAFB",borderBottom:"1px solid #EEF0FF"}}>
-            {["ОҚУШЫ","ПӘНДЕР / КОД","МЕРЗІМІ","БАЛЛ/XP","СТАТУС",""].map((h,i)=>(
+              <div style={{display:"grid",gridTemplateColumns:"2fr 1.25fr .8fr 2.5fr 1fr auto",gap:12,padding:"12px 20px",background:"#F9FAFB",borderBottom:"1px solid #EEF0FF"}}>
+            {["ОҚУШЫ","ПӘН / PIN","ТІРКЕЛГЕН","ОҚУ ПРОГРЕСІ","ЖОСПАР",""].map((h,i)=>(
               <div key={i} style={{fontSize:11,fontWeight:700,color:"#9CA3AF",letterSpacing:0.5}}>{h}</div>
             ))}
           </div>
@@ -6892,7 +6918,7 @@ function SmartUBTInner(){
             const planBg=u.plan==="premium"?"#F0FFF4":u.plan==="basic"?"#EEF2FF":"#F3F4F6";
             const planLabel=u.plan==="premium"?"PREMIUM":u.plan==="basic"?"BASIC":"FREE";
             return(
-              <div key={u.id} style={{display:"grid",gridTemplateColumns:"2fr 1.5fr 1.2fr 1.3fr 1.2fr auto",gap:12,padding:"16px 20px",borderBottom:"1px solid #F3F4F6",alignItems:"center"}}>
+              <div key={u.id} style={{display:"grid",gridTemplateColumns:"2fr 1.25fr .8fr 2.5fr 1fr auto",gap:12,padding:"16px 20px",borderBottom:"1px solid #F3F4F6",alignItems:"center"}}>
                 {/* Student */}
                 <div style={{display:"flex",alignItems:"center",gap:10}}>
                   <div style={{width:38,height:38,borderRadius:12,background:"linear-gradient(135deg,#4F46E5,#7C3AED)",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,color:"#fff",fontSize:15,flexShrink:0}}>{(u.name||"?")[0]}</div>
@@ -6916,10 +6942,30 @@ function SmartUBTInner(){
                 {/* Date */}
                 <div style={{fontSize:12,color:"#9CA3AF"}}>{u.createdAt||"—"}</div>
                 {/* Six phase learning progress */}
-                <div title="Видео / конспект / бекіту / үй жұмысы / жазба / қайталанған қатені түзету">
-                  <div style={{fontWeight:800,fontSize:13,color:"#4F46E5"}}>{prog.done}/{prog.lessons.length} сабақ • {prog.pct}%</div>
-                  <div style={{fontSize:10,color:"#64748B",lineHeight:1.5,marginTop:3}}>🎥{prog.watched} 📄{prog.notes} ✅{prog.fix} 📝{prog.homework} ✍️{prog.writing} 🔄{prog.error}</div>
-                  <div style={{height:5,background:"#E5E7EB",borderRadius:99,marginTop:5}}><div style={{height:5,width:`${prog.pct}%`,background:"linear-gradient(90deg,#4F46E5,#22C55E)",borderRadius:99}}/></div>
+                <div title="Әр кезеңнің орындалу саны және бүкіл курс бойынша толық аяқталған сабақтар">
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:6,marginBottom:7}}>
+                    <span style={{fontWeight:800,fontSize:12,color:"#0F766E"}}>📚 Сабақтар {prog.done}/{prog.lessons.length}</span>
+                    <span style={{fontWeight:900,fontSize:12,color:prog.pct===100?"#047857":"#4F46E5"}}>{prog.pct}%</span>
+                  </div>
+                  <div style={{height:5,background:"#E5E7EB",borderRadius:99,marginBottom:8}}><div style={{height:5,width:`${prog.pct}%`,background:"linear-gradient(90deg,#0F766E,#34D399)",borderRadius:99}}/></div>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(6,minmax(42px,1fr))",gap:4}}>
+                    {[
+                      {icon:"🎥",name:"Видео",done:prog.watched,total:prog.videoTotal},
+                      {icon:"📄",name:"Конспект",done:prog.notes,total:prog.lessons.length},
+                      {icon:"✅",name:"Бекіту",done:prog.fix,total:prog.lessons.length},
+                      {icon:"📝",name:"Үй жұмысы",done:prog.homework,total:prog.lessons.length},
+                      {icon:"✍️",name:"Жазба",done:prog.writing,total:prog.lessons.length},
+                      {icon:"🔄",name:"Қатемен жұмыс",done:prog.error,total:prog.errorTotal},
+                    ].map((stage,i)=>{
+                      const complete=stage.total>0&&stage.done>=stage.total;
+                      const empty=stage.total===0;
+                      return <div key={i} title={`${stage.name}: ${stage.total?`${stage.done}/${stage.total}`:"қажет емес"}`} style={{minWidth:0,textAlign:"center",padding:"5px 2px",borderRadius:8,background:complete?"#ECFDF5":empty?"#F8FAFC":"#F1F5F9",border:`1px solid ${complete?"#A7F3D0":empty?"#E2E8F0":"#E2E8F0"}`}}>
+                        <div style={{fontSize:13,lineHeight:1.1}}>{stage.icon}</div>
+                        <div style={{fontSize:9,fontWeight:700,color:"#475569",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",marginTop:2}}>{stage.name}</div>
+                        <div style={{fontSize:9,fontWeight:800,color:complete?"#047857":empty?"#94A3B8":"#64748B",marginTop:1}}>{empty?"—":`${stage.done}/${stage.total}`}</div>
+                      </div>;
+                    })}
+                  </div>
                 </div>
                 {/* Status */}
                 <div>
