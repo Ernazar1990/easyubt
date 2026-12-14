@@ -79,6 +79,15 @@ function repairedDescription(lesson) {
 }
 
 const metadataCache = new WeakMap();
+const writingTaskCache = new WeakMap();
+const lessonLookupCache = new WeakMap();
+
+function getLessonLookup(topics) {
+  let byId=lessonLookupCache.get(topics);
+  if(!byId){byId=new Map(Object.values(topics||{}).flatMap((chapters)=>(chapters||[]).flatMap((chapter)=>chapter.lessons||[])).map((lesson)=>[lesson.id,lesson]));lessonLookupCache.set(topics,byId);}
+  return byId;
+}
+
 
 function plain(text) {
   return String(text || "")
@@ -299,20 +308,28 @@ export function getLessonDescription(lesson) {
 
 export function getGeneratedFixQuestions(lessonId, topics) {
   if (!topics || typeof topics !== "object") return [];
-  let byId = metadataCache.get(topics);
-  if (!byId) {
+  let metadata = metadataCache.get(topics);
+  if (!metadata) {
     const entries = prepare(topics);
-    byId = new Map(entries.map((entry) => [entry.id, buildQuestionSet(entry, entries)]));
-    metadataCache.set(topics, byId);
+    metadata = {entries, entryById:new Map(entries.map((entry) => [entry.id, entry])), questionsById:new Map()};
+    metadataCache.set(topics, metadata);
   }
-  return byId.get(lessonId) || [];
+  if (!metadata.questionsById.has(lessonId)) {
+    const entry = metadata.entryById.get(lessonId);
+    metadata.questionsById.set(lessonId, entry ? buildQuestionSet(entry, metadata.entries) : []);
+  }
+  return metadata.questionsById.get(lessonId);
 }
-
 // Reuse lesson-specific checks as short-answer writing prompts when an admin
 // has not authored a separate writing task bank for that lesson.
 export function getGeneratedWritingTasks(lessonId, topics, banks = {}) {
-  const topicLessons = Object.values(topics || {}).flatMap((chapters) => (chapters || []).flatMap((chapter) => chapter.lessons || []));
-  const lesson = topicLessons.find((item) => item.id === lessonId);
+  if (!topics || typeof topics !== "object" || !banks || typeof banks !== "object") return [];
+  let byBanks = writingTaskCache.get(topics);
+  if (!byBanks) {byBanks=new WeakMap();writingTaskCache.set(topics,byBanks);}
+  let byLesson = byBanks.get(banks);
+  if (!byLesson) {byLesson=new Map();byBanks.set(banks,byLesson);}
+  if (byLesson.has(lessonId)) return byLesson.get(lessonId);
+  const lesson = getLessonLookup(topics).get(lessonId);
   if (!lesson) return [];
   const bankQuestions = [banks.lessonTests?.[lessonId], banks.hwTests?.[lessonId]].flatMap((items) => items || []);
   const source = [...bankQuestions, ...getGeneratedFixQuestions(lessonId, topics)];
@@ -331,5 +348,13 @@ export function getGeneratedWritingTasks(lessonId, topics, banks = {}) {
     tasks.push({id:`${lessonId}_auto_writing_${index}`,type:"blank",question:`${question}\nЖауапты жазбаша енгізіңіз.`,answer,hint:`Тақырып: ${q.topic || lesson.title}`});
     if (tasks.length >= 10) break;
   }
+  byLesson.set(lessonId,tasks);
   return tasks;
+}
+
+export function hasGeneratedWritingSource(lessonId, topics, banks = {}) {
+  if (!topics || typeof topics !== "object") return false;
+  const bankQuestions=(banks.lessonTests?.[lessonId]||[]).length+(banks.hwTests?.[lessonId]||[]).length;
+  if (bankQuestions) return true;
+  return getGeneratedWritingTasks(lessonId,topics,banks).length>0;
 }

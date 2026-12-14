@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import * as mammoth from "mammoth";
 import { FINAL_EXTRA } from "./finalExtra.js";
 import { answerFromKnowledgeBase } from "./knowledgeAssistant.js";
-import { getGeneratedFixQuestions, getGeneratedWritingTasks, getLessonDescription } from "./lessonPractice.js";
+import { getGeneratedFixQuestions, getGeneratedWritingTasks, getLessonDescription, hasGeneratedWritingSource } from "./lessonPractice.js";
 
 /* ════ RECHARTS ════ */
 /* Recharts CDN жүктеу алынып тасталды — Vite React-ты window.React етіп шығармайтындықтан, бұл UMD скрипт ешқашан дұрыс жұмыс істей алмайды (Layer.tsx: forwardRef қатесі). Статистика беті график компоненттерінің жоқтығын өзі тексеріп, оларсыз көрсетеді. */
@@ -214,6 +214,16 @@ const sbLegacyLogin=async(email,password)=>{
     if(!rows[0])lastLoginDiag="invalid";
     return rows[0]||null;
   }catch(e){console.error("Supabase legacy_login error:",e);lastLoginDiag="network";return null;}
+};
+const sbAppLogin=async(email,password)=>{
+  try{const res=await fetch(SUPABASE_URL+"/rest/v1/rpc/app_login",{method:"POST",headers:sbHeaders(),body:JSON.stringify({p_email:email,p_password:password})});if(!res.ok)return null;const data=await res.json();return data?.token?data:null;}catch(e){console.error("Supabase app_login error:",e);return null;}
+};
+const sbAppAuthLogin=async(accessToken)=>{
+  if(!accessToken)return null;
+  try{const res=await fetch(SUPABASE_URL+"/rest/v1/rpc/app_login_auth",{method:"POST",headers:{...sbHeaders(),Authorization:"Bearer "+accessToken},body:"{}"});if(!res.ok)return null;const data=await res.json();return data?.token?data:null;}catch(e){console.error("Supabase app_login_auth error:",e);return null;}
+};
+const sbBankRpc=async(name,body,token)=>{
+  try{const res=await fetch(SUPABASE_URL+"/rest/v1/rpc/"+name,{method:"POST",headers:sbHeaders(),body:JSON.stringify({...body,p_token:token})});const data=await res.json();if(!res.ok||data?.error)throw new Error(data?.error||"Сервер қатесі");return data;}catch(e){console.error("Supabase test bank error:",e);throw e;}
 };
 
 // Legacy аккаунттың (админ және ескі оқушылар) паролін серверде ауыстыру — RPC, supabase/migration-phase-b-admin.sql іске қосылуы керек.
@@ -2767,6 +2777,7 @@ function LessonsView({selSub,selTopic,getTops,setContent,setView,setModal,delLes
           const storedBQs=content.lessonTests?.[ls.id]||[];
           const bQs=storedBQs.length?storedBQs:getGeneratedFixQuestions(ls.id,content.topics||TOPICS);
           const hQs=content.hwTests?.[ls.id]||[];
+          const writingReady=!!(content.writingTasks?.[ls.id]?.length||hasGeneratedWritingSource(ls.id,content.topics||TOPICS,content));
           const errW=content.lessonErrorWork?.[ls.id];
           const hasErr=errW?.videoUrl||errW?.pdfUrl;
           const isDragging=dragLsIdx===i;
@@ -2800,7 +2811,7 @@ function LessonsView({selSub,selTopic,getTops,setContent,setView,setModal,delLes
                   <span title="Конспект PDF немесе Google Docs" style={{...GC.tag,background:(ls.pdfUrl||ls.googleDocUrl||ls.description)?"#F0FFF4":"#FEF2F2",color:(ls.pdfUrl||ls.googleDocUrl||ls.description)?"#22C55E":"#EF4444",fontSize:10}}>{(ls.pdfUrl||ls.googleDocUrl||ls.description)?"✅ Конспект":"⚠️ Конспект жоқ"}</span>
                   <span title="Бекіту тапсырмалары" style={{...GC.tag,background:bQs.length?"#FFFBEB":"#FEF2F2",color:bQs.length?"#F59E0B":"#EF4444",fontSize:10}}>{bQs.length?`✅ Бекіту ${bQs.length}`:"⚠️ Бекіту жоқ"}</span>
                   <span title="Үй жұмысы" style={{...GC.tag,background:hQs.length?"#FFF5F5":"#FEF2F2",color:hQs.length?"#EF4444":"#EF4444",fontSize:10}}>{hQs.length?`✅ Үй жұмысы ${hQs.length}`:"⚠️ Үй жұмысы жоқ"}</span>
-                  <span title="Жазба тапсырмасы" style={{...GC.tag,background:((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length?"#F0FDF4":"#FEF2F2",color:((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length?"#16A34A":"#EF4444",fontSize:10}}>{((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length?`✅ Жазба ${((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content))).length}`:"⚠️ Жазба жоқ"}</span>
+                  <span title="Жазба тапсырмасы сабақтағы тесттер мен конспектіден автоматты жасалады" style={{...GC.tag,background:writingReady?"#F0FDF4":"#FEF2F2",color:writingReady?"#16A34A":"#EF4444",fontSize:10}}>{writingReady?`✅ Жазба${content.writingTasks?.[ls.id]?.length?` ${content.writingTasks[ls.id].length}`:" дайын"}`:"⚠️ Жазба жоқ"}</span>
                   <span title="Қатемен жұмыс материалы" style={{...GC.tag,background:hasErr?"#F0FFF4":"#FEF2F2",color:hasErr?"#22C55E":"#EF4444",fontSize:10}}>{hasErr?"✅ Қате талдауы":"⚠️ Қате талдауы жоқ"}</span>
                   {ls.isFree&&<span style={{...GC.tag,background:"#EEF2FF",color:"#4F46E5",fontSize:10}}>🔓</span>}
                 </div>
@@ -3503,6 +3514,46 @@ function ReportQuestionModal({data, onClose, onReport}){
 }
 
 
+function EditStudentModal({student,onClose,onSave,SUBJECTS,C}){
+  const [form,setForm]=React.useState(()=>({
+    name:student.name||"",phone:student.phone||"",grade:String(student.grade||"11"),
+    plan:student.plan||"free",status:student.status||"active",
+    subjects:Array.isArray(student.subjects)?student.subjects:[],
+  }));
+  const [saving,setSaving]=React.useState(false);
+  const inp={...C.input,marginBottom:12};
+  const save=()=>{
+    if(saving)return;
+    if(!form.name.trim())return alert("Оқушының аты-жөнін енгізіңіз");
+    setSaving(true);
+    onSave({...student,...form,name:form.name.trim(),grade:String(form.grade||"11"),subjects:[...form.subjects]});
+  };
+  return(
+    <div onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}} style={{position:"fixed",inset:0,background:"rgba(15,23,42,.58)",zIndex:610,display:"flex",alignItems:"center",justifyContent:"center",padding:16,overflowY:"auto"}}>
+      <div role="dialog" aria-modal="true" aria-labelledby="edit-student-title" style={{background:"#fff",borderRadius:20,width:"100%",maxWidth:520,padding:24,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(15,23,42,.25)"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+          <h2 id="edit-student-title" style={{fontWeight:900,fontSize:18,color:"#1E1B4B",margin:0}}>✏️ Оқушы мәліметтерін өзгерту</h2>
+          <button onClick={onClose} aria-label="Жабу" style={{background:"#F3F4F6",border:0,borderRadius:10,padding:"7px 12px",cursor:"pointer"}}>✕</button>
+        </div>
+        <label style={{fontSize:12,fontWeight:700,color:"#6B7280"}}>АТЫ-ЖӨНІ *</label>
+        <input autoFocus value={form.name} onChange={e=>setForm(p=>({...p,name:e.target.value}))} style={inp} placeholder="Оқушының аты-жөні"/>
+        <label style={{fontSize:12,fontWeight:700,color:"#6B7280"}}>EMAIL (аккаунт логині)</label>
+        <input value={student.email||""} readOnly style={{...inp,background:"#F3F4F6",color:"#6B7280"}}/>
+        <label style={{fontSize:12,fontWeight:700,color:"#6B7280"}}>ТЕЛЕФОН</label>
+        <input type="tel" value={form.phone} onChange={e=>setForm(p=>({...p,phone:e.target.value}))} style={inp} placeholder="+7 777 000 00 00"/>
+        <label style={{fontSize:12,fontWeight:700,color:"#6B7280"}}>СЫНЫП</label>
+        <select value={form.grade} onChange={e=>setForm(p=>({...p,grade:e.target.value}))} style={inp}>{["7","8","9","10","11","12"].map(g=><option key={g} value={g}>{g}-сынып</option>)}</select>
+        <label style={{fontSize:12,fontWeight:700,color:"#6B7280"}}>ОҚУ ЖОСПАРЫ</label>
+        <select value={form.plan} onChange={e=>setForm(p=>({...p,plan:e.target.value}))} style={inp}>{[["free","Тегін"],["basic","Базалық"],["premium","Премиум"],["package","Пакет"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
+        <label style={{fontSize:12,fontWeight:700,color:"#6B7280"}}>АККАУНТ КҮЙІ</label>
+        <select value={form.status} onChange={e=>setForm(p=>({...p,status:e.target.value}))} style={inp}><option value="active">Белсенді</option><option value="pending">Белсендіру күтілуде</option></select>
+        <label style={{fontSize:12,fontWeight:700,color:"#6B7280",display:"block",marginBottom:8}}>ПӘНДЕР</label>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8,marginBottom:20}}>{SUBJECTS.map(s=>{const selected=form.subjects.includes(s.id);return <button type="button" key={s.id} aria-pressed={selected} onClick={()=>setForm(p=>({...p,subjects:p.subjects.includes(s.id)?p.subjects.filter(id=>id!==s.id):[...p.subjects,s.id]}))} style={{padding:10,borderRadius:10,cursor:"pointer",fontWeight:700,textAlign:"left",background:selected?(s.bg||"#EEF2FF"):"#F9FAFB",color:selected?(s.color||"#4F46E5"):"#6B7280",border:`1px solid ${selected?(s.color||"#4F46E5"):"#E5E7EB"}`}}>{selected?"✓ ":"○ "}{s.icon} {s.name}</button>})}</div>
+        <div style={{display:"flex",gap:10}}><button onClick={onClose} style={{...C.btn,...C.sec,flex:1,padding:12}}>Бас тарту</button><button onClick={save} disabled={saving} style={{...C.btn,...C.pri,flex:2,padding:12,fontWeight:800,opacity:saving?.7:1}}>💾 Сақтау</button></div>
+      </div>
+    </div>
+  );
+}
 function AddStudentModal({onClose,onSave,users,SUBJECTS,C}){
   const [ns,setNs]=React.useState({name:"",email:"",password:"",phone:"",plan:"free",subjects:[]});
   const inp={...C.input,marginBottom:10};
@@ -3651,11 +3702,19 @@ function LessonRichText({text}){
   const toSub=value=>String(value).replace(/[0-9a-z+\-()]/g,ch=>({"0":"₀","1":"₁","2":"₂","3":"₃","4":"₄","5":"₅","6":"₆","7":"₇","8":"₈","9":"₉",a:"ₐ",e:"ₑ",h:"ₕ",i:"ᵢ",j:"ⱼ",k:"ₖ",l:"ₗ",m:"ₘ",n:"ₙ",o:"ₒ",p:"ₚ",r:"ᵣ",s:"ₛ",t:"ₜ",u:"ᵤ",v:"ᵥ",x:"ₓ","+":"₊","-":"₋","(":"₍",")":"₎"}[ch]||ch));
   const toSup=value=>String(value).replace(/[0-9a-z+\-()=]/g,ch=>({"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹",a:"ᵃ",b:"ᵇ",n:"ⁿ","+":"⁺","-":"⁻","(":"⁽",")":"⁾","=":"⁼"}[ch]||ch));
   const mathText=value=>String(value)
-    .replace(/\\(?:mathrm|text)\{([^{}]*)\}/g,"$1")
+    .replace(/\\(?:ce|mathrm|text|operatorname)\{([^{}]*)\}/g,"$1")
+    .replace(/\\xrightarrow\s*\{([^{}]*)\}/g,"─($1)→").replace(/\\xleftarrow\s*\{([^{}]*)\}/g,"←($1)─")
+    .replace(/\\(?:longrightarrow|rightarrow|to)\b/g,"→").replace(/\\(?:longleftarrow|leftarrow)\b/g,"←")
+    .replace(/\\(?:leftrightarrow|longleftrightarrow)\b/g,"↔").replace(/\\(?:rightleftharpoons|leftrightharpoons)\b/g,"⇌")
+    .replace(/\\(?:uparrow|Uparrow)\b/g,"↑").replace(/\\(?:downarrow|Downarrow)\b/g,"↓")
+    .replace(/\\(?:times|cdot)\b/g,"×").replace(/\\(?:div)\b/g,"÷").replace(/\\(?:pm)\b/g,"±")
+    .replace(/\\(?:approx)\b/g,"≈").replace(/\\(?:neq|ne)\b/g,"≠").replace(/\\(?:leq|le)\b/g,"≤").replace(/\\(?:geq|ge)\b/g,"≥")
+    .replace(/\\(?:alpha|beta|gamma|delta|lambda|mu|nu|pi|sigma|omega)\b/g,m=>({"\\alpha":"α","\\beta":"β","\\gamma":"γ","\\delta":"δ","\\lambda":"λ","\\mu":"μ","\\nu":"ν","\\pi":"π","\\sigma":"σ","\\omega":"ω"}[m]||m))
     .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g,"$1⁄$2")
-    .replace(/\\(?:times|cdot)/g,"×").replace(/\\approx/g,"≈").replace(/\\%/g,"%")
+    .replace(/\\(?:,|;|quad|qquad)/g," ").replace(/\\%/g,"%")
     .replace(/\^\{([^}]+)\}/g,(_,v)=>toSup(v)).replace(/_\{([^}]+)\}/g,(_,v)=>toSub(v))
     .replace(/\^([0-9+\-]+)/g,(_,v)=>toSup(v)).replace(/_([0-9]+|[a-z])/g,(_,v)=>toSub(v))
+    .replace(/\\([a-zA-Z]+)\b/g,"$1").replace(/[{}]/g,"")
     .replace(/\s+/g," ").trim();
   const formatText=value=>mathText(value).replace(/\\%/g,"%");
   const renderInline=(value,key)=>{
@@ -3917,7 +3976,10 @@ function SmartUBTInner(){
   const [adminTab,setAdminTab]=useState("dash");
   const [adminModal,setAdminModal]=useState(null);
   const [variantPicker,setVariantPicker]=useState(null); // {sid} when open
+  const [bankTests,setBankTests]=useState([]);
+  const [bankTestsLoading,setBankTestsLoading]=useState(false);
   const [addStudentModal,setAddStudentModal]=useState(false);
+  const [editingStudent,setEditingStudent]=useState(null);
   const [darkMode,setDarkMode]=useState(()=>{
     try{return localStorage.getItem('ubt_dark')==='1'||(!localStorage.getItem('ubt_dark')&&window.matchMedia('(prefers-color-scheme:dark)').matches);}catch{return false;}
   });
@@ -4106,12 +4168,15 @@ function SmartUBTInner(){
       if(dbRow){
         const local=users.find(u=>u.email===dbRow.email);
         f=fromDbUser(dbRow,local);
+        const appSession=await sbAppLogin(email,loginForm.password);
+        if(appSession?.token)f={...f,appToken:appSession.token};
       }else{
         // 2) Жаңа аккаунттар (Supabase Auth)
         const authRes=await sbAuthSignIn(email,loginForm.password);
         if(authRes.ok){
           f=users.find(u=>u.email===email)||(await sbFetchUserByEmail(email));
           if(f&&!f.name)f=fromDbUser(f);
+          if(f){const appSession=await sbAppAuthLogin(authRes.accessToken);if(appSession?.token)f={...f,appToken:appSession.token};}
         }else if(diag==="network"||authRes.error==="network_error"){
           return fail("Серверге қосыла алмадық. Интернетті тексеріп, қайта көріңіз.");
         }
@@ -4133,7 +4198,7 @@ function SmartUBTInner(){
     if(res.ok)showToast("Сілтеме "+loginForm.email+" мекенжайына жіберілді 📩");
     else showToast("Бұл email жаңа тіркелгі емес — админге хабарласыңыз","err");
   };
-  const doLogout=()=>{setUser(null);sS("ubt3_user",null);setPage("welcome")};
+  const doLogout=()=>{if(user?.appToken)fetch(SUPABASE_URL+"/rest/v1/rpc/app_logout",{method:"POST",headers:sbHeaders(),body:JSON.stringify({p_token:user.appToken})}).catch(()=>{});setUser(null);sS("ubt3_user",null);setPage("welcome")};
   const updateUser=useCallback((upd)=>{
     setUser(prev=>{
       const nu={...prev,...(typeof upd==="function"?upd(prev):upd)};
@@ -4163,10 +4228,21 @@ function SmartUBTInner(){
     }
     // Normal test: show variant picker
     const variants=content.variants?.[sid]||[];
-    if(!variants.length)return showToast("Тест нұсқалары жоқ. Admin нұсқа қосу керек.","err");
+    if(sid==="chemistry"&&user?.appToken){setBankTestsLoading(true);sbBankRpc("app_list_bank_tests",{},user.appToken).then(rows=>setBankTests(Array.isArray(rows)?rows:[])).catch(()=>showToast("Тақырыптық тесттер серверден жүктелмеді","err")).finally(()=>setBankTestsLoading(false));}
+    if(!variants.length&&sid!=="chemistry")return showToast("Тест нұсқалары жоқ. Admin нұсқа қосу керек.","err");
     setVariantPicker({sid});
   };
   const startVariantTest=(sid,variantId)=>{
+    const bank=bankTests.find(v=>v.test_id===variantId);
+    if(bank){
+      setVariantPicker(null);
+      sbBankRpc("app_get_test",{p_test_id:variantId},user?.appToken).then(data=>{
+        const qs=(data.questions||[]).map((q,i)=>({...q,id:q.id||`${variantId}_q${i+1}`,multi:!!q.multi,type:q.type|| (q.multi?"multi":"single")}));
+        if(!qs.length)throw new Error("Бұл нұсқада сұрақтар жоқ");
+        setTest({sid,qs,curr:0,ans:{},time:(data.minutes||80)*60,done:false,mode:"bank",variantTitle:data.title,remoteAttemptId:data.attempt_id,remoteToken:user.appToken});setPage("test");
+      }).catch(e=>showToast("Тест ашылмады: "+e.message,"err"));
+      return;
+    }
     const variant=(content.variants?.[sid]||[]).find(v=>v.id===variantId);
     if(!variant)return showToast("Нұсқа табылмады","err");
     const qs=variant.questions||[];
@@ -4220,6 +4296,16 @@ function SmartUBTInner(){
 
   const finishTest=(ts=test)=>{
     if(!ts||ts.done)return;
+    if(ts.remoteAttemptId){
+      sbBankRpc("app_submit_test",{p_attempt_id:ts.remoteAttemptId,p_answers:ts.qs.map((_,i)=>ts.ans[i]??null)},ts.remoteToken).then(data=>{
+        const detailed=ts.qs.map((q,i)=>{const d=data.details?.[i]||{};const ans=Array.isArray(d.correct)?undefined:(Number.isInteger(d.correct)?d.correct:undefined);const ans_all=Array.isArray(d.correct)?d.correct:undefined;const userAns=ts.ans[i];return {...q,userAns,ans,ans_all,pts:d.pts||0,w:d.w||1,exp:d.exp||""};});
+        const wrong=detailed.filter(q=>q.pts<q.w).map(q=>q.id);
+        const pts=data.points||0,maxPts=data.max||50,score=maxPts?Math.round(pts/maxPts*100):0,correct=detailed.filter(q=>q.pts===q.w).length;
+        const r={id:Date.now(),sid:ts.sid,subjectName:SUBJECTS.find(s=>s.id===ts.sid)?.name,score,points:pts,maxPoints:maxPts,correct,total:ts.qs.length,wrong,date:new Date().toLocaleDateString("kk-KZ"),userId:user?.id,userName:user?.name,mode:"bank",detailedQs:detailed,variantTitle:ts.variantTitle};
+        updateUser(prev=>({...prev,scores:[...(prev.scores||[]),r],xp:(prev.xp||0)+Math.round(score/10)*5}));setResults(p=>[r,...p]);setTest(p=>({...p,done:true,result:r}));setPage("result");
+      }).catch(e=>showToast("Нәтижені жіберу мүмкін болмады: "+e.message,"err"));
+      return;
+    }
     let pts=0,maxPts=0,ok=0;const wrong=[];
     const detailed=ts.qs.map((q,i)=>{
       const w=qWeight(q),pp=scoreQ(q,ts.ans[i]);
@@ -5162,8 +5248,8 @@ function SmartUBTInner(){
       if(lesson.id.endsWith("_review"))return bekituOk;
       const videoOk=!lesson.videoUrl||!!lp.videoWatched;
       const konspektOk=!!lp.konspektDone;
-      const writingTasks=(content.writingTasks?.[lesson.id]?.length?content.writingTasks[lesson.id]:getGeneratedWritingTasks(lesson.id,content.topics||TOPICS,content));
-      const jazbaOk=!!lp.jazbaDone||writingTasks.length===0;
+      const hasWriting=(content.writingTasks?.[lesson.id]?.length||hasGeneratedWritingSource(lesson.id,content.topics||TOPICS,content));
+      const jazbaOk=!!lp.jazbaDone||!hasWriting;
       const hwOk=(lp.hwScore||0)>=80;
       const errorOk=!(lp.hwResult?.wrong||[]).length||!!lp.errorPracticeDone;
       return videoOk&&bekituOk&&konspektOk&&jazbaOk&&hwOk&&errorOk;
@@ -5219,6 +5305,7 @@ function SmartUBTInner(){
             <div style={{padding:14,display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(160px,45%),1fr))",gap:10}}>
               {tp.lessons.map((ls,li)=>{
                 const done=isLessonComplete(ls);
+                const hasWriting=(content.writingTasks?.[ls.id]?.length||hasGeneratedWritingSource(ls.id,content.topics||TOPICS,content));
                 const previousTopic=tops[ti-1];
                 const sequenceUnlocked=isSuperAdminPreview||ti===0||(previousTopic?.lessons||[]).every(isLessonComplete);
                 const courseAccess=isEnrolled||(user?.plan==="free"&&ti===0&&li===0)||unlockedIds.includes(ls.id)||ls.isFree;
@@ -5250,7 +5337,7 @@ function SmartUBTInner(){
                             ...(ls.videoUrl?[{label:lp.videoWatched?"Видео ✓":"Видео",done:!!lp.videoWatched}]:[]),
                             {label:lp.bekituScore!=null?`Бекіту ${lp.bekituScore}%`:"Бекіту",done:lp.bekituScore>=80},
                             {label:lp.konspektDone?"Конспект ✓":"Конспект",done:!!lp.konspektDone},
-                            ...((content.writingTasks?.[ls.id]?.length?content.writingTasks[ls.id]:getGeneratedWritingTasks(ls.id,content.topics||TOPICS,content)).length?[{label:lp.jazbaScore!=null?`Жазба ${lp.jazbaScore}%`:"Жазба",done:lp.jazbaScore>=70}]:[]),
+                            ...(hasWriting?[{label:lp.jazbaScore!=null?`Жазба ${lp.jazbaScore}%`:"Жазба",done:lp.jazbaScore>=70}]:[]),
                             {label:lp.hwScore!=null?`Үй жұмысы ${lp.hwScore}%`:"Үй жұмысы",done:lp.hwScore>=80},
                           ];return tags.map((tag,i)=><span key={i} style={{fontSize:9,fontWeight:700,padding:"2px 6px",borderRadius:99,background:tag.done?"#D1FAE5":"#F1F5F9",color:tag.done?"#047857":"#64748B"}}>{tag.done?"✓ ":"○ "}{tag.label}</span>);})()}
                         </div>
@@ -5319,8 +5406,8 @@ function SmartUBTInner(){
     const wasLessonCompleted=(item)=>{
       const p=user?.lessonProgress?.[item.id]||{};
       if(item.id.endsWith("_review"))return (p.bekituScore||0)>=80;
-      const tasks=content.writingTasks?.[item.id]?.length?content.writingTasks[item.id]:getGeneratedWritingTasks(item.id,content.topics||TOPICS,content);
-      return (!item.videoUrl||p.videoWatched)&&(p.bekituScore||0)>=80&&p.konspektDone&&(!tasks.length||p.jazbaDone&&p.jazbaScore>=70)&&(p.hwScore||0)>=80&&(!(p.hwResult?.wrong||[]).length||p.errorPracticeDone);
+      const hasWriting=(content.writingTasks?.[item.id]?.length||hasGeneratedWritingSource(item.id,content.topics||TOPICS,content));
+      return (!item.videoUrl||p.videoWatched)&&(p.bekituScore||0)>=80&&p.konspektDone&&(!hasWriting||p.jazbaDone&&p.jazbaScore>=70)&&(p.hwScore||0)>=80&&(!(p.hwResult?.wrong||[]).length||p.errorPracticeDone);
     };
     const lessonIndexInTopic=topic.lessons.findIndex(l=>l.id===lessonId);
     const nextLessonSequenceOk=!!nextLesson&&(nextLesson.topicId===topicId
@@ -6637,9 +6724,9 @@ function SmartUBTInner(){
         const lp=student?.lessonProgress||{};
         const completed=eligible.filter(l=>{
           const p=lp[l.id]||{};
-          const writing=(content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content));
+          const writingRequired=!!(content.writingTasks?.[l.id]?.length||hasGeneratedWritingSource(l.id,content.topics||TOPICS,content));
           const needsError=(p.hwResult?.wrong||[]).length>0;
-          return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writing.length||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80&&(!needsError||p.errorPracticeDone);
+          return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writingRequired||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80&&(!needsError||p.errorPracticeDone);
         }).length;
         const progressPct=eligible.length?Math.round(completed/eligible.length*100):0;
         const studyScore=Math.round((s.count?Math.round(s.total/s.count):0)*0.6+progressPct*0.4);
@@ -6744,15 +6831,15 @@ function SmartUBTInner(){
     const getStudentProgress=(student)=>{
       const lessons=Object.values(content.topics||{}).flatMap(ts=>(ts||[]).flatMap(t=>(t.lessons||[]).map(l=>({...l,topicTitle:t.title})))).filter(l=>!l.id.endsWith("_review"));
       const done=lessons.filter(l=>{
-        const p=student.lessonProgress?.[l.id]||{};const writing=(content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content));
+        const p=student.lessonProgress?.[l.id]||{};const writingRequired=!!(content.writingTasks?.[l.id]?.length||hasGeneratedWritingSource(l.id,content.topics||TOPICS,content));
         const needsError=(p.hwResult?.wrong||[]).length>0;
-        return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writing.length||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80&&(!needsError||p.errorPracticeDone);
+        return (!l.videoUrl||p.videoWatched)&&p.bekituScore>=80&&p.konspektDone&&(!writingRequired||(p.jazbaDone&&p.jazbaScore>=70))&&p.hwScore>=80&&(!needsError||p.errorPracticeDone);
       }).length;
       const watched=lessons.filter(l=>student.lessonProgress?.[l.id]?.videoWatched).length;
       const notes=lessons.filter(l=>student.lessonProgress?.[l.id]?.konspektDone).length;
       const fix=lessons.filter(l=>student.lessonProgress?.[l.id]?.bekituScore>=80).length;
       const homework=lessons.filter(l=>student.lessonProgress?.[l.id]?.hwScore>=80).length;
-      const writing=lessons.filter(l=>((content.writingTasks?.[l.id]?.length?content.writingTasks[l.id]:getGeneratedWritingTasks(l.id,content.topics||TOPICS,content))).length>0&&student.lessonProgress?.[l.id]?.jazbaScore>=70).length;
+      const writing=lessons.filter(l=>(content.writingTasks?.[l.id]?.length||hasGeneratedWritingSource(l.id,content.topics||TOPICS,content))&&student.lessonProgress?.[l.id]?.jazbaScore>=70).length;
       const error=lessons.filter(l=>student.lessonProgress?.[l.id]?.errorPracticeDone).length;
       const videoTotal=lessons.filter(l=>l.videoUrl).length;
       const errorTotal=lessons.filter(l=>(student.lessonProgress?.[l.id]?.hwResult?.wrong||[]).length>0).length;
@@ -7009,7 +7096,7 @@ function SmartUBTInner(){
                 </div>
                 {/* Actions */}
                 <div style={{display:"flex",gap:6}}>
-                  <button style={{background:"#EEF2FF",border:"none",borderRadius:8,padding:"7px 10px",cursor:"pointer",fontSize:14}} title="Өңдеу">✏️</button>
+                  <button onClick={()=>setEditingStudent(u)} style={{background:"#EEF2FF",border:"none",borderRadius:8,padding:"7px 10px",cursor:"pointer",fontSize:14}} title="Өңдеу" aria-label={u.name+" мәліметтерін өңдеу"}>✏️</button>
                   <button onClick={()=>{setUsers(p=>p.filter(x=>x.id!==u.id));showToast("Жойылды","err");}}
                     style={{background:"#FEF2F2",border:"none",borderRadius:8,padding:"7px 10px",cursor:"pointer",fontSize:14}} title="Жою">🗑</button>
                 </div>
@@ -7471,7 +7558,8 @@ function SmartUBTInner(){
     if(!variantPicker)return null;
     const sid=variantPicker.sid;
     const sub=SUBJECTS.find(s=>s.id===sid);
-    const variants=content.variants?.[sid]||[];
+    const localVariants=content.variants?.[sid]||[];
+    const variants=[...localVariants,...(sid==="chemistry"?bankTests:[])];
     return(
       <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",zIndex:500,display:"flex",alignItems:"center",justifyContent:"center",padding:"clamp(8px,3vw,20px)",overflowY:"auto"}}>
         <div style={{background:"#fff",borderRadius:20,width:"100%",maxWidth:"min(480px,100%)",padding:"clamp(16px,5vw,28px)",maxHeight:"85vh",overflowY:"auto"}}>
@@ -7483,6 +7571,8 @@ function SmartUBTInner(){
             </div>
             <button onClick={()=>setVariantPicker(null)} style={{background:"#F3F4F6",border:"none",borderRadius:10,padding:"8px 14px",fontSize:15,cursor:"pointer",color:"#6B7280"}}>✕</button>
           </div>
+          {bankTestsLoading&&<div style={{padding:"10px 12px",marginBottom:10,background:"#EEF2FF",borderRadius:10,fontSize:13,color:"#4F46E5"}}>Тақырыптық тесттер жүктеліп жатыр…</div>}
+          {!user?.appToken&&sid==="chemistry"&&<div style={{padding:"10px 12px",marginBottom:10,background:"#FFF7ED",borderRadius:10,fontSize:12,color:"#9A3412"}}>Серверлік тесттерді ашу үшін аккаунтқа қайта кіріңіз.</div>}
           {variants.length===0&&(
             <div style={{textAlign:"center",padding:32,color:"#9CA3AF"}}>
               <div style={{fontSize:40,marginBottom:8}}>📭</div>
@@ -7490,8 +7580,11 @@ function SmartUBTInner(){
             </div>
           )}
           <div style={{display:"flex",flexDirection:"column",gap:10}}>
-            {variants.map((v,i)=>(
-              <button key={v.id} onClick={()=>startVariantTest(sid,v.id)} style={{
+            {variants.map((v,i)=>{
+              const isBank=!!v.test_id;
+              const variantId=isBank?v.test_id:v.id;
+              const questionCount=isBank?v.question_count:(v.questions||[]).length;
+              return <button key={variantId} onClick={()=>startVariantTest(sid,variantId)} style={{
                 display:"flex",alignItems:"center",gap:14,padding:"16px 18px",
                 borderRadius:14,border:"2px solid #EEF0FF",background:"#FAFAFE",
                 cursor:"pointer",textAlign:"left",fontFamily:"inherit",transition:"all 0.15s",
@@ -7499,11 +7592,11 @@ function SmartUBTInner(){
                 <div style={{width:44,height:44,borderRadius:12,background:`linear-gradient(135deg,${sub?.color||"#4F46E5"},#7C3AED)`,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,color:"#fff",fontSize:18,flexShrink:0}}>{i+1}</div>
                 <div style={{flex:1}}>
                   <div style={{fontWeight:800,fontSize:15,color:"#1E1B4B"}}>{v.title}</div>
-                  <div style={{fontSize:12,color:"#9CA3AF",marginTop:2}}>{v.questions.length} сұрақ • {v.timeMin||80} минут</div>
+                  <div style={{fontSize:12,color:"#9CA3AF",marginTop:2}}>{questionCount} сұрақ • {isBank?"50 баллдық шкала • ":""}{isBank?(v.minutes||80):(v.timeMin||80)} минут{isBank?" • сервер тексереді":""}</div>
                 </div>
                 <div style={{fontSize:20,color:"#9CA3AF"}}>›</div>
-              </button>
-            ))}
+              </button>;
+            })}
           </div>
           <div style={{marginTop:16,padding:"12px 16px",background:"#F8FAFF",borderRadius:12,fontSize:12,color:"#6B7280"}}>
             💡 ҰБТ стандарты бойынша тест тапсырасыз. Уақыт шектеулі — мұқият болыңыз.
@@ -7819,6 +7912,19 @@ function SmartUBTInner(){
         setContent(p=>({...p,reports:[...(p.reports||[]),{...r,from:user?.name,date:new Date().toLocaleDateString("kk-KZ")}]}));
         showToast("Хабарлама жіберілді ✅");
       }}/>}
+      {editingStudent&&<EditStudentModal
+        student={editingStudent}
+        onClose={()=>setEditingStudent(null)}
+        onSave={(updated)=>{
+          setUsers(p=>p.map(u=>String(u.id)===String(updated.id)?updated:u));
+          if(String(user?.id)===String(updated.id))setUser(updated);
+          sbUpsertUser(updated);
+          showToast(updated.name+" мәліметтері сақталды ✅");
+          setEditingStudent(null);
+        }}
+        SUBJECTS={SUBJECTS}
+        C={C}
+      />}
       {addStudentModal&&<AddStudentModal
         onClose={()=>setAddStudentModal(false)}
         onSave={(student)=>{setUsers(p=>[...p,student]);showToast(student.name+" қосылды ✅");setAddStudentModal(false);}}
